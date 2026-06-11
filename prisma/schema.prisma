@@ -1,0 +1,189 @@
+// BOB — production schema (PostgreSQL via Prisma)
+// Mirrors the prototype's data model; adds Event + AuditLog infrastructure per CLAUDE.md.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Customer {
+  id         String     @id
+  externalId String?    @map("external_id")
+  name       String
+  phone      String?
+  email      String?
+  address    String?
+  tags       String?
+  notes      String?
+  source     String     @default("manual")
+  createdAt  DateTime   @default(now()) @map("created_at")
+  updatedAt  DateTime   @updatedAt @map("updated_at")
+  jobs       Job[]
+  invoices   Invoice[]
+  followups  FollowUp[]
+  events     Event[]
+
+  @@index([name])
+  @@index([externalId])
+  @@map("customers")
+}
+
+model Job {
+  id            String    @id
+  externalId    String?   @map("external_id")
+  customerId    String?   @map("customer_id")
+  customer      Customer? @relation(fields: [customerId], references: [id])
+  title         String
+  address       String?
+  scope         String?
+  status        String    @default("scheduled") // scheduled | active | on hold | done
+  startDate     DateTime? @map("start_date")
+  dueDate       DateTime? @map("due_date")
+  crew          String?
+  amount        Float?
+  paymentStatus String    @default("unpaid") @map("payment_status") // unpaid | partial | paid
+  nextAction    String?   @map("next_action")
+  blockers      String?
+  source        String    @default("manual")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+  invoices      Invoice[]
+
+  @@index([customerId])
+  @@index([status])
+  @@map("jobs")
+}
+
+model Invoice {
+  id            String    @id
+  externalId    String?   @map("external_id")
+  customerId    String?   @map("customer_id")
+  customer      Customer? @relation(fields: [customerId], references: [id])
+  jobId         String?   @map("job_id")
+  job           Job?      @relation(fields: [jobId], references: [id])
+  invoiceNumber String?   @map("invoice_number")
+  amount        Float     @default(0)
+  amountPaid    Float     @default(0) @map("amount_paid")
+  dueDate       DateTime? @map("due_date")
+  status        String    @default("sent") // draft | sent | partial | paid (overdue is derived)
+  notes         String?
+  unlinkedName  String?   @map("unlinked_name") // relationship-builder anchor for unmatched imports
+  source        String    @default("manual")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  @@index([customerId])
+  @@index([dueDate])
+  @@map("invoices")
+}
+
+model Lead {
+  id             String    @id
+  externalId     String?   @map("external_id")
+  name           String
+  source         String?
+  phone          String?
+  email          String?
+  serviceNeeded  String?   @map("service_needed")
+  status         String    @default("new") // new | contacted | estimate sent | won | lost
+  estimatedValue Float?    @map("estimated_value")
+  nextFollowUp   DateTime? @map("next_follow_up")
+  notes          String?
+  recordSource   String    @default("manual") @map("record_source")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@index([status])
+  @@map("leads")
+}
+
+model FollowUp {
+  id         String    @id
+  customerId String?   @map("customer_id")
+  customer   Customer? @relation(fields: [customerId], references: [id])
+  dueDate    DateTime? @map("due_date")
+  priority   String    @default("medium") // high | medium | low
+  message    String
+  status     String    @default("pending") // pending | done
+  source     String    @default("manual")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+
+  @@index([customerId])
+  @@index([dueDate])
+  @@map("followups")
+}
+
+model MemoryItem {
+  id         String   @id
+  category   String   @default("note") // business | customer | pricing | procedure | decision | preference | note
+  title      String
+  content    String
+  importance String   @default("medium")
+  source     String   @default("manual")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  @@map("memories")
+}
+
+model ApprovalItem {
+  id          String   @id
+  type        String   @default("text") // text | email | estimate | follow-up
+  recipient   String
+  subject     String?
+  body        String
+  relatedType String?  @map("related_type")
+  relatedId   String?  @map("related_id")
+  status      String   @default("pending") // pending | approved | rejected | sent
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@index([status])
+  @@map("approvals")
+}
+
+model Specialist {
+  id            String   @id
+  name          String
+  trade         String?
+  phone         String?
+  profileStatus String   @default("incomplete") @map("profile_status")
+  onboarding    String   @default("applied") // applied | in progress | onboarded | featured
+  nextAction    String?  @map("next_action")
+  notes         String?
+  source        String   @default("manual")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  @@map("specialists")
+}
+
+// Append-only business timeline (the prototype derives this at runtime; production logs it).
+model Event {
+  id         String    @id @default(cuid())
+  entityType String    @map("entity_type")
+  entityId   String    @map("entity_id")
+  customerId String?   @map("customer_id")
+  customer   Customer? @relation(fields: [customerId], references: [id])
+  label      String
+  occurredAt DateTime  @default(now()) @map("occurred_at")
+
+  @@index([customerId, occurredAt])
+  @@map("events")
+}
+
+// Immutable record of every approval decision and AI-drafted artifact.
+model AuditLog {
+  id        String   @id @default(cuid())
+  actor     String   @default("lenny") // lenny | bob-ai | system
+  action    String // approved | rejected | sent | drafted | imported | deleted
+  payload   String // JSON snapshot of what was acted on
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("audit_log")
+}
