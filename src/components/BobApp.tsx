@@ -1,12 +1,12 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import dynamic from "next/dynamic";
 import {
   LayoutDashboard, TerminalSquare, Users, Hammer, FileText, Target,
   BellRing, Brain, Send, Building2, Plus, Check, X, Trash2, Pencil,
   AlertTriangle, Copy, Sparkles, Database, ChevronRight, Compass,
-  Upload, Link2, Mail, RefreshCw, Calendar, Mic, MicOff, Volume2, VolumeX,
+  Upload, Link2, Mail, RefreshCw, Calendar, Mic, MicOff, Volume2, VolumeX, Menu,
 } from "lucide-react";
 
 const NeuralSphere = dynamic(() => import("./NeuralSphere"), { ssr: false });
@@ -227,6 +227,110 @@ function mapRows(target: string, csv: { headers: string[]; rows: AnyRecord[] }, 
     if (dup) warns.push("looks like a record BOB already has");
     return { ...r, __errors: errors, __warns: warns, __dup: dup } as AnyRecord;
   });
+}
+
+// ─── toast + dialog types ─────────────────────────────────────────────────────
+
+interface Toast { id: string; type: "success" | "error" | "info"; text: string }
+
+// ─── new ui components ────────────────────────────────────────────────────────
+
+function ConfirmDialog({ message, onConfirm, onCancel }: { message: string; onConfirm: () => void; onCancel: () => void }) {
+  return (
+    <div className="overlay" onClick={onCancel}>
+      <div className="modal" style={{ maxWidth: 420 }} role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head"><span>Confirm action</span><button className="icon-btn" onClick={onCancel}><X size={16} /></button></div>
+        <div style={{ padding: "20px 22px", lineHeight: 1.65, fontSize: 14, color: "var(--text)" }}>{message}</div>
+        <div className="modal-foot">
+          <button className="btn btn-sm" onClick={onCancel}>Cancel</button>
+          <button className="btn btn-gold btn-sm" onClick={onConfirm}><Check size={13} /> Confirm</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PaymentDialog({ invoiceNum, balance, onConfirm, onCancel }: { invoiceNum: string; balance: number; onConfirm: (amount: number) => void; onCancel: () => void }) {
+  const [val, setVal] = useState("");
+  const n = Number(String(val || "").replace(/[$,\s]/g, ""));
+  const valid = val !== "" && !isNaN(n) && n > 0;
+  return (
+    <div className="overlay" onClick={onCancel}>
+      <div className="modal" style={{ maxWidth: 380 }} role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head"><span>Record payment — #{invoiceNum}</span><button className="icon-btn" onClick={onCancel}><X size={16} /></button></div>
+        <div style={{ padding: "18px 22px 6px" }}>
+          <div className="row-sub" style={{ marginBottom: 12 }}>Balance: {fmt$(balance)}</div>
+          <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+            <span className="flabel">Payment amount ($)</span>
+            <input
+              type="number" min="0.01" step="0.01"
+              value={val} onChange={(e) => setVal(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && valid) onConfirm(n); if (e.key === "Escape") onCancel(); }}
+              autoFocus
+              style={{ background: "rgba(4,12,28,0.9)", border: "1px solid rgba(62,197,240,0.16)", borderRadius: 9, padding: "9px 11px", color: "var(--text)", font: "inherit", outline: "none" }}
+            />
+          </label>
+        </div>
+        <div className="modal-foot">
+          <button className="btn btn-sm" onClick={onCancel}>Cancel</button>
+          <button className="btn btn-gold btn-sm" disabled={!valid} onClick={() => onConfirm(n)}><Check size={13} /> Record payment</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Toasts({ toasts, dismiss }: { toasts: Toast[]; dismiss: (id: string) => void }) {
+  if (!toasts.length) return null;
+  return (
+    <div className="toast-container" aria-live="polite">
+      {toasts.map((t) => (
+        <div key={t.id} className={`toast toast-${t.type}`}>
+          <span>{t.text}</span>
+          <button className="icon-btn" style={{ padding: "2px 4px", marginLeft: 6, flexShrink: 0 }} onClick={() => dismiss(t.id)}><X size={12} /></button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function VoiceBar({ active }: { active: boolean }) {
+  if (!active) return null;
+  return (
+    <div className="voice-bar" role="status" aria-live="polite" aria-label="Voice input active">
+      <span className="voice-bar-dot" />
+      <span className="voice-bar-dot" />
+      <span className="voice-bar-dot" />
+      <span className="voice-bar-text">LISTENING</span>
+    </div>
+  );
+}
+
+const SUGGESTIONS = [
+  "who owes me money", "what needs attention today", "show overdue invoices",
+  "show blocked jobs", "which leads are worth the most", "draft follow-up for",
+  "draft collection message for", "show customers with overdue invoices",
+  "add customer", "add job", "add invoice", "add lead", "add follow-up",
+  "how is business", "what should I prioritize", "show active jobs",
+  "show pipeline value", "show all specialists", "show pending approvals",
+];
+
+function CommandSuggestions({ input, history, onSelect }: { input: string; history: string[]; onSelect: (s: string) => void }) {
+  const q = input.toLowerCase().trim();
+  if (!q) return null;
+  const histMatches = history.filter((h) => h.toLowerCase().includes(q) && h.toLowerCase() !== q).slice(0, 3);
+  const suggMatches = SUGGESTIONS.filter((s) => s.includes(q) && !histMatches.includes(s)).slice(0, 5);
+  const all = [...histMatches, ...suggMatches].slice(0, 7);
+  if (!all.length) return null;
+  return (
+    <div className="cmd-suggest" role="listbox">
+      {all.map((s, i) => (
+        <button key={i} role="option" className="cmd-suggest-item mono" onMouseDown={(e) => { e.preventDefault(); onSelect(s); }}>
+          {history.includes(s) ? "↑ " : "→ "}{s}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 // ─── api helpers ─────────────────────────────────────────────────────────────
@@ -699,7 +803,7 @@ function Dossier({ id, data, go, onEdit, onDraft }: { id: string; data: BobData;
   );
 }
 
-function DataView({ data, refresh, go }: { data: BobData; refresh: () => Promise<void>; go: (v: View) => void }) {
+function DataView({ data, refresh, go, onConfirm, onToast }: { data: BobData; refresh: () => Promise<void>; go: (v: View) => void; onConfirm?: (msg: string, fn: () => void) => void; onToast?: (text: string, type?: "success" | "error" | "info") => void }) {
   const [step, setStep] = useState(0);
   const [target, setTarget] = useState("customers");
   const [csv, setCsv] = useState<{ headers: string[]; rows: AnyRecord[] } | null>(null);
@@ -712,8 +816,8 @@ function DataView({ data, refresh, go }: { data: BobData; refresh: () => Promise
   const [restoreBusy, setRestoreBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const restoreRef = useRef<HTMLInputElement>(null);
-  const health = buildHealth(data);
-  const ready = readiness(data);
+  const health = useMemo(() => buildHealth(data), [data]);
+  const ready = useMemo(() => readiness(data), [data]);
   const T = IMPORT_TARGETS[target];
   const mapFields = csv ? [...T.fields, ...(T.link ? LINK_FIELDS : [])] : [];
 
@@ -751,17 +855,24 @@ function DataView({ data, refresh, go }: { data: BobData; refresh: () => Promise
     } catch { setBuilderMsg("Relationship builder hit an error."); }
   };
 
-  const doRestore = async (file: File) => {
-    if (!window.confirm("Restore from backup? This will REPLACE all current BOB data with the contents of this file. This cannot be undone.")) return;
-    setRestoreBusy(true); setRestoreMsg("");
-    try {
-      const text = await file.text();
-      const json = JSON.parse(text);
-      await apiFetch("/api/restore", JSON_OPTS(json));
-      await refresh();
-      setRestoreMsg("Restore complete — BOB is now running on the backup data.");
-    } catch (e) { setRestoreMsg("Restore failed: " + String(e)); }
-    setRestoreBusy(false);
+  const doRestore = (file: File) => {
+    const run = async () => {
+      setRestoreBusy(true); setRestoreMsg("");
+      try {
+        const text = await file.text();
+        const json = JSON.parse(text);
+        await apiFetch("/api/restore", JSON_OPTS(json));
+        await refresh();
+        setRestoreMsg("Restore complete — BOB is now running on the backup data.");
+        onToast?.("Restore complete.", "success");
+      } catch (e) { setRestoreMsg("Restore failed: " + String(e)); }
+      setRestoreBusy(false);
+    };
+    if (onConfirm) {
+      onConfirm("Restore from backup? This will REPLACE all current BOB data with the contents of this file. This cannot be undone.", run);
+    } else {
+      if (window.confirm("Restore from backup? This will REPLACE all current BOB data. This cannot be undone.")) run();
+    }
   };
 
   const Steps = () => (
@@ -1024,8 +1135,10 @@ function InboxView({ signals, status, scanned, onScan, onDraft }: {
 
 // ─── briefing view ────────────────────────────────────────────────────────────
 
-function Briefing({ data, go, run, inboxSignals, calendarEvents, rippleTick }: { data: BobData; go: (v: View) => void; run: (text: string) => void; inboxSignals?: InboxSignal[] | null; calendarEvents?: CalendarEvent[] | null; rippleTick?: boolean }) {
-  const b = buildBriefing(data);
+function Briefing({ data, go, run, inboxSignals, calendarEvents, rippleTick, precomputed }: { data: BobData; go: (v: View) => void; run: (text: string) => void; inboxSignals?: InboxSignal[] | null; calendarEvents?: CalendarEvent[] | null; rippleTick?: boolean; precomputed?: ReturnType<typeof buildBriefing> }) {
+  const b = useMemo(() => precomputed ?? buildBriefing(data), [precomputed, data]);
+  const insights = useMemo(() => buildInsights(data), [data]);
+  const healthFlagCount = useMemo(() => buildHealth(data).length, [data]);
   const hour = new Date().getHours();
   const greet = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
   const totalRecords = Object.values(data).reduce((s, a) => s + (a as unknown[]).length, 0);
@@ -1140,10 +1253,10 @@ function Briefing({ data, go, run, inboxSignals, calendarEvents, rippleTick }: {
         <div className="focus-label">Recommended focus</div>
         {b.focus.map((f, i) => <div key={i} className="focus-line"><span className="focus-num mono">{i + 1}</span>{f}</div>)}
       </div>
-      {buildInsights(data).length > 0 && (
+      {insights.length > 0 && (
         <div className="bsec bsec-cyan" style={{ marginBottom: 20 }}>
           <div className="bsec-head"><Sparkles size={14} /><span>Operator insights — gaps BOB sees across the graph</span></div>
-          {buildInsights(data).map((t, i) => <div key={i} className="bline"><span>{t}</span></div>)}
+          {insights.map((t, i) => <div key={i} className="bline"><span>{t}</span></div>)}
         </div>
       )}
       <div className="bgrid">
@@ -1155,7 +1268,7 @@ function Briefing({ data, go, run, inboxSignals, calendarEvents, rippleTick }: {
               <div className="bline"><span>Open AR</span><span className="mono"><Count money v={data.invoices.reduce((s, i) => s + bal(i), 0)} /></span></div>
               <div className="bline"><span>Pipeline</span><span className="mono"><Count money v={data.leads.filter((l) => !["won", "lost"].includes(l.status)).reduce((s, l) => s + (Number(l.estimatedValue) || 0), 0)} /></span></div>
               <div className="bline"><span>Active jobs</span><span className="mono"><Count v={b.active.length} /></span></div>
-              <div className="bline"><span>Data flags</span><span className="mono"><Count v={buildHealth(data).length} /></span></div>
+              <div className="bline"><span>Data flags</span><span className="mono"><Count v={healthFlagCount} /></span></div>
             </div>
           </div>
         </div>
@@ -1222,9 +1335,14 @@ export default function BobApp() {
   const [inboxScanned, setInboxScanned] = useState(0);
   const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[] | null>(null);
   const [isListening, setIsListening] = useState(false);
-  const [voiceOn, setVoiceOn] = useState(false);
+  const [voiceOn, setVoiceOn] = useState(() => typeof window !== "undefined" && localStorage.getItem("bobVoiceOn") === "true");
   const [rippleTick, setRippleTick] = useState(false);
   const [voiceSupported, setVoiceSupported] = useState(true);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [confirm, setConfirm] = useState<{ message: string; onConfirm: () => void } | null>(null);
+  const [payment, setPayment] = useState<{ invoiceNum: string; balance: number; onConfirm: (n: number) => void } | null>(null);
+  const [showSuggest, setShowSuggest] = useState(false);
+  const [sideOpen, setSideOpen] = useState(false);
   const histRef = useRef<string[]>([]);
   const histPos = useRef(-1);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -1237,6 +1355,23 @@ export default function BobApp() {
     setData({ ...EMPTY, ...d });
     setRippleTick((t) => !t);
   }, []);
+
+  // Persist voice preference
+  useEffect(() => {
+    if (typeof window !== "undefined") localStorage.setItem("bobVoiceOn", String(voiceOn));
+  }, [voiceOn]);
+
+  // Memoized engine computations — prevents re-running expensive functions on every render
+  const briefing = useMemo(() => buildBriefing(data ?? EMPTY), [data]);
+  const health = useMemo(() => buildHealth(data ?? EMPTY), [data]);
+
+  const toast = useCallback((text: string, type: "success" | "error" | "info" = "success") => {
+    const id = uid();
+    setToasts((t) => [...t, { id, type, text }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4200);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => setToasts((t) => t.filter((x) => x.id !== id)), []);
 
   useEffect(() => { refresh(); }, [refresh]);
 
@@ -1340,26 +1475,40 @@ export default function BobApp() {
   const go = useCallback((v: View) => setView(v), []);
 
   const saveRecord = async (type: string, form: AnyRecord) => {
-    if (modal?.record) {
-      await apiFetch(`/api/${type}/${modal.record.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form) });
-    } else {
-      await apiFetch(`/api/${type}`, JSON_OPTS(form));
-    }
-    await refresh();
-    setModal(null);
+    try {
+      if (modal?.record) {
+        await apiFetch(`/api/${type}/${modal.record.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form) });
+      } else {
+        await apiFetch(`/api/${type}`, JSON_OPTS(form));
+      }
+      await refresh();
+      setModal(null);
+      toast(modal?.record ? "Saved." : `${(LABELS[type] || type).replace(/s$/, "").toLowerCase()} added.`);
+    } catch (e) { toast("Save failed: " + String(e), "error"); }
   };
 
-  const deleteRecord = async (type: string, r: AnyRecord) => {
-    if (!window.confirm(`Delete this ${(LABELS[type] || type).replace(/s$/, "").toLowerCase()}? This can't be undone.`)) return;
-    await apiFetch(`/api/${type}/${r.id}`, { method: "DELETE" });
-    await refresh();
+  const deleteRecord = (type: string, r: AnyRecord) => {
+    setConfirm({
+      message: `Delete this ${(LABELS[type] || type).replace(/s$/, "").toLowerCase()}? This cannot be undone.`,
+      onConfirm: async () => {
+        setConfirm(null);
+        try {
+          await apiFetch(`/api/${type}/${r.id}`, { method: "DELETE" });
+          await refresh();
+          toast("Deleted.", "info");
+        } catch (e) { toast("Delete failed: " + String(e), "error"); }
+      },
+    });
   };
 
   const addToOutbox = useCallback(async (a: Partial<BobApproval>) => {
-    await apiFetch("/api/approvals", JSON_OPTS(a));
-    await refresh();
-    go("approvals");
-  }, [refresh, go]);
+    try {
+      await apiFetch("/api/approvals", JSON_OPTS(a));
+      await refresh();
+      go("approvals");
+      toast("Draft added to outbox.");
+    } catch (e) { toast("Failed to add to outbox: " + String(e), "error"); }
+  }, [refresh, go, toast]);
 
   const runCommand = useCallback(async (text: string) => {
     if (!text.trim() || !data) return;
@@ -1413,7 +1562,7 @@ export default function BobApp() {
     );
   }
 
-  const b = buildBriefing(data);
+  const b = briefing;
   const memHits = memQ ? data.memories.filter((m) => (m.title + m.content + m.category).toLowerCase().includes(memQ.toLowerCase())) : data.memories;
 
   const inboxBadge = inboxSignals ? inboxSignals.filter((s) => s.category === "lead" || s.category === "cash_signal").length || "" : "";
@@ -1431,7 +1580,7 @@ export default function BobApp() {
     ["strategy", "Strategy", <Compass key="st" size={16} />, ""],
     ["memories", "Memory", <Brain key="mem" size={16} />, ""],
     ["approvals", "Outbox", <Send key="ap" size={16} />, b.drafts.length || ""],
-    ["data", "Data Intake", <Database key="d" size={16} />, buildHealth(data).length || ""],
+    ["data", "Data Intake", <Database key="d" size={16} />, health.length || ""],
   ];
 
   const listProps = (type: string) => ({
@@ -1445,12 +1594,19 @@ export default function BobApp() {
   const rowActions: Record<string, (r: AnyRecord) => Array<{ label: string; gold?: boolean; onClick: () => void }> | null> = {
     invoices: (r) => bal(r as unknown as BobInvoice) > 0 ? [
       {
-        label: "Payment", onClick: async () => {
-          const v = window.prompt(`Payment for #${r.invoiceNumber || "—"} (balance ${fmt$(bal(r as unknown as BobInvoice))}). Amount:`);
-          const n = Number(String(v || "").replace(/[$,\s]/g, ""));
-          if (!v || isNaN(n) || n <= 0) return;
-          await apiFetch(`/api/invoices/${r.id}/payment`, JSON_OPTS({ amount: n }));
-          await refresh();
+        label: "Payment", onClick: () => {
+          setPayment({
+            invoiceNum: String(r.invoiceNumber || "—"),
+            balance: bal(r as unknown as BobInvoice),
+            onConfirm: async (n: number) => {
+              setPayment(null);
+              try {
+                await apiFetch(`/api/invoices/${r.id}/payment`, JSON_OPTS({ amount: n }));
+                await refresh();
+                toast(`Payment of ${fmt$(n)} recorded.`);
+              } catch (e) { toast("Payment failed: " + String(e), "error"); }
+            },
+          });
         }
       },
       { label: "Chase", gold: true, onClick: () => addToOutbox(composeCollection(data, r as unknown as BobInvoice)) },
@@ -1495,20 +1651,21 @@ export default function BobApp() {
   return (
     <div className="bob-root">
       <Boot data={data} />
-      <aside className="side">
+      {sideOpen && <div className="side-backdrop open" onClick={() => setSideOpen(false)} />}
+      <aside className={`side${sideOpen ? " open" : ""}`}>
         <div className="logo">
           <span className="logo-mark mono">B·O·B</span>
           <span className="logo-sub">Business Operating Brain</span>
         </div>
         <nav aria-label="BOB modules">
           {NAV.map(([id, label, icon, badge]) => (
-            <button key={id} className={`nav-btn ${view === id ? "on" : ""}`} aria-current={view === id ? "page" : undefined} onClick={() => setView(id)}>
+            <button key={id} className={`nav-btn ${view === id ? "on" : ""}`} aria-current={view === id ? "page" : undefined} onClick={() => { setView(id); setSideOpen(false); }}>
               {icon}<span>{label}</span>{badge ? <span className="badge mono">{badge}</span> : null}
             </button>
           ))}
         </nav>
         <div className="side-foot">
-          <div className={`sys-status ${buildHealth(data).length ? "warn" : ""}`}><span className="sys-dot" /> {buildHealth(data).length ? `${buildHealth(data).length} DATA FLAG${buildHealth(data).length > 1 ? "S" : ""}` : "SYSTEMS NOMINAL"}</div>
+          <div className={`sys-status ${health.length ? "warn" : ""}`}><span className="sys-dot" /> {health.length ? `${health.length} DATA FLAG${health.length > 1 ? "S" : ""}` : "SYSTEMS NOMINAL"}</div>
           <div className="src-note">Database: <b>live</b>. AI: <b>live</b>.<br />Gmail: <b>{inboxSignals ? "scanned" : "tap Inbox"}</b>. Calendar: <b>{calendarEvents ? `${calendarEvents.length} upcoming` : "pending re-auth"}</b>.<br />Backups: <b>nightly auto + manual</b>.</div>
           <button className="btn btn-sm" onClick={() => signOut({ callbackUrl: "/login" })}>Sign out</button>
         </div>
@@ -1519,20 +1676,29 @@ export default function BobApp() {
         <div className="datastream ds-l" aria-hidden="true" />
         <div className="datastream ds-r" aria-hidden="true" />
         <div className="cmdbar">
+          <button className="menu-toggle" onClick={() => setSideOpen((o) => !o)} aria-label="Toggle navigation"><Menu size={16} /></button>
           <span className="cmd-prompt mono">BOB&gt;</span>
-          <input
-            ref={inputRef}
-            className="mono"
-            aria-label="Command BOB"
-            placeholder='Ask BOB anything — "/" to focus · "what needs attention" · "draft follow-up for [name]"'
-            value={cmd}
-            onChange={(e) => setCmd(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") runCommand(cmd);
-              else if (e.key === "ArrowUp") { e.preventDefault(); const h = histRef.current; if (!h.length) return; histPos.current = Math.min(histPos.current + 1, h.length - 1); setCmd(h[histPos.current]); }
-              else if (e.key === "ArrowDown") { e.preventDefault(); const h = histRef.current; if (histPos.current <= 0) { histPos.current = -1; setCmd(""); return; } histPos.current--; setCmd(h[histPos.current]); }
-            }}
-          />
+          <div className="cmdbar-wrap">
+            <input
+              ref={inputRef}
+              className="mono"
+              aria-label="Command BOB"
+              placeholder='Ask BOB anything — "/" to focus · "what needs attention" · "draft follow-up for [name]"'
+              value={cmd}
+              onChange={(e) => { setCmd(e.target.value); setShowSuggest(true); }}
+              onFocus={() => setShowSuggest(true)}
+              onBlur={() => setTimeout(() => setShowSuggest(false), 150)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") { setShowSuggest(false); runCommand(cmd); }
+                else if (e.key === "Escape") { setShowSuggest(false); setCmd(""); }
+                else if (e.key === "ArrowUp") { e.preventDefault(); const h = histRef.current; if (!h.length) return; histPos.current = Math.min(histPos.current + 1, h.length - 1); setCmd(h[histPos.current]); }
+                else if (e.key === "ArrowDown") { e.preventDefault(); const h = histRef.current; if (histPos.current <= 0) { histPos.current = -1; setCmd(""); return; } histPos.current--; setCmd(h[histPos.current]); }
+              }}
+            />
+            {showSuggest && cmd.trim() && (
+              <CommandSuggestions input={cmd} history={histRef.current} onSelect={(s) => { setCmd(s); setShowSuggest(false); inputRef.current?.focus(); }} />
+            )}
+          </div>
           {voiceSupported ? (
             <>
               <button
@@ -1554,10 +1720,10 @@ export default function BobApp() {
           ) : (
             <span className="voice-no-support">Voice: Chrome only</span>
           )}
-          <button className="btn btn-gold btn-sm" onClick={() => runCommand(cmd)}>Run</button>
+          <button className="btn btn-gold btn-sm" onClick={() => { setShowSuggest(false); runCommand(cmd); }}>Run</button>
         </div>
         <div className="content">
-          {view === "briefing" && <Briefing data={data} go={go} run={runCommand} inboxSignals={inboxSignals} calendarEvents={calendarEvents} rippleTick={rippleTick} />}
+          {view === "briefing" && <Briefing data={data} go={go} run={runCommand} inboxSignals={inboxSignals} calendarEvents={calendarEvents} rippleTick={rippleTick} precomputed={briefing} />}
           {view === "command" && <CommandView feed={feed} go={go} />}
           {view === "inbox" && <InboxView signals={inboxSignals} status={inboxStatus} scanned={inboxScanned} onScan={scanInbox} onDraft={addToOutbox} />}
           {view === "strategy" && <StrategyView data={data} />}
@@ -1573,7 +1739,7 @@ export default function BobApp() {
             } data={{ ...data, memories: memHits }} />
           )}
           {view === "approvals" && <Outbox data={data} refresh={refresh} onAdd={() => setModal({ type: "approvals" })} />}
-          {view === "data" && <DataView data={data} refresh={refresh} go={go} />}
+          {view === "data" && <DataView data={data} refresh={refresh} go={go} onConfirm={(msg, fn) => setConfirm({ message: msg, onConfirm: fn })} onToast={toast} />}
         </div>
       </main>
 
@@ -1586,6 +1752,10 @@ export default function BobApp() {
           onSave={(form) => saveRecord(modal.type, form)}
         />
       )}
+      <VoiceBar active={isListening} />
+      <Toasts toasts={toasts} dismiss={dismissToast} />
+      {confirm && <ConfirmDialog message={confirm.message} onConfirm={confirm.onConfirm} onCancel={() => setConfirm(null)} />}
+      {payment && <PaymentDialog invoiceNum={payment.invoiceNum} balance={payment.balance} onConfirm={payment.onConfirm} onCancel={() => setPayment(null)} />}
     </div>
   );
 }
