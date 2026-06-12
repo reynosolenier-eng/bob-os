@@ -278,7 +278,7 @@ export function snapshot(d: BobData) {
     today: todayStr(),
     overdue_total: b.overdueTotal,
     expected_7_days: b.dueSoonTotal,
-    customers: d.customers.map((c) => ({ name: c.name, phone: c.phone, address: c.address, notes: c.notes, tags: c.tags })),
+    customers: d.customers.map((c) => ({ name: c.name, phone: c.phone, email: c.email, address: c.address, notes: c.notes, tags: c.tags })),
     jobs: d.jobs.map((j) => ({ title: j.title, customer: cName(d, j.customerId), status: j.status, amount: j.amount, due: j.dueDate, payment: j.paymentStatus, next_action: j.nextAction, blockers: j.blockers, scope: j.scope })),
     invoices: d.invoices.map((i) => ({ num: i.invoiceNumber, customer: cName(d, i.customerId), amount: i.amount, paid: i.amountPaid, balance: bal(i), due: i.dueDate, status: invStatus(i) })),
     leads: d.leads.map((l) => ({ name: l.name, service: l.serviceNeeded, source: l.source, status: l.status, value: l.estimatedValue, next_follow_up: l.nextFollowUp })),

@@ -19,16 +19,17 @@ export async function POST(req: Request) {
   const data = await loadAllData() as unknown as BobData;
   const snap = snapshot(data);
 
-  const apiMessages = messages.map(
-    (m: { role: string; content: string }, i: number) =>
-      i === 0
-        ? { role: m.role, content: `${PREAMBLE}\n\nBUSINESS DATA:\n${snap}\n\n${m.content}` }
-        : { role: m.role, content: m.content }
-  );
+  const systemPrompt = `${PREAMBLE}\n\nBUSINESS DATA:\n${snap}`;
+
+  const apiMessages = messages.map((m: { role: string; content: string }) => ({
+    role: m.role,
+    content: m.content,
+  }));
 
   const res = await client.messages.create({
     model: "claude-sonnet-4-6",
     max_tokens: 1000,
+    system: systemPrompt,
     messages: apiMessages as Anthropic.MessageParam[],
   });
 

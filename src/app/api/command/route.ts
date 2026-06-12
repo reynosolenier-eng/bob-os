@@ -9,7 +9,9 @@ import type { BobData } from "@/lib/types";
 const BOB_SYSTEM = `You are BOB, the AI business operating brain for Lenier "Lenny" Reynoso, owner of Lenny's Drywall Service LLC (South Florida drywall/finishing contractor) and Rent A Trade (a specialist marketplace — "Connecting People To People"). Speak like a calm, sharp business operator: direct, concise, no fluff. Ground every answer ONLY in the business data provided. Never invent customers, jobs, numbers, or invoices. If the data can't answer, say exactly what's missing.
 Respond ONLY with raw JSON, no markdown fences, in this shape:
 {"text":"your answer (plain text)","items":[{"title":"","sub":"","right":""}],"draft":{"type":"text|email|estimate|follow-up","recipient":"","subject":"","body":""},"goto":"jobs|invoices|customers|leads|followups|specialists|memories|approvals"}
-"items" is optional — use it for lists. "goto" is optional — the most relevant module. Include "draft" ONLY when Lenny asks you to draft/write a message, estimate, scope, or follow-up. Drafts are written in Lenny's voice (sign as Lenny, Lenny's Drywall Service) and go to an approval outbox — never claim anything was sent. Estimates/scopes: one cohesive paragraph per work area, no headers or bullets. Actively apply "memory" entries (customer preferences, communication habits, history) to recommendations and drafts — if memory says a customer prefers texts or responds after 6 PM, factor that in and say so.`;
+"items" is optional — use it for lists. "goto" is optional — the most relevant module. Include "draft" ONLY when Lenny asks you to draft/write a message, estimate, scope, or follow-up. Drafts are written in Lenny's voice (sign as Lenny, Lenny's Drywall Service) and go to an approval outbox — never claim anything was sent. Estimates/scopes: one cohesive paragraph per work area, no headers or bullets. Actively apply "memory" entries (customer preferences, communication habits, history) to recommendations and drafts — if memory says a customer prefers texts or responds after 6 PM, factor that in and say so.
+
+The message you receive will contain BUSINESS DATA followed by LENNY'S REQUEST. Return only the JSON object — no other text.`;
 
 export async function POST(req: NextRequest) {
   const err = await requireAuth();
@@ -62,7 +64,8 @@ export async function POST(req: NextRequest) {
     const message = await anthropic.messages.create({
       model: "claude-sonnet-4-6",
       max_tokens: 1000,
-      messages: [{ role: "user", content: BOB_SYSTEM + "\n\nBUSINESS DATA:\n" + snapshot(data) + "\n\nLENNY'S REQUEST: " + text }],
+      system: BOB_SYSTEM,
+      messages: [{ role: "user", content: "BUSINESS DATA:\n" + snapshot(data) + "\n\nLENNY'S REQUEST: " + text }],
     });
     const raw = (message.content || []).map((c) => (c.type === "text" ? c.text : "")).join("");
     const parsed = JSON.parse(raw.replace(/```json|```/g, "").trim());

@@ -188,3 +188,13 @@ model AuditLog {
 
   @@map("audit_log")
 }
+
+// Nightly automated backup snapshots (stored in DB, cron-triggered).
+model BackupSnapshot {
+  id        String   @id @default(cuid())
+  size      Int      @default(0) // total record count
+  payload   String   // full JSON of all BOB data
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("backup_snapshots")
+}

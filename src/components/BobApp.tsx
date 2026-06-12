@@ -1,12 +1,15 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
+import dynamic from "next/dynamic";
 import {
   LayoutDashboard, TerminalSquare, Users, Hammer, FileText, Target,
   BellRing, Brain, Send, Building2, Plus, Check, X, Trash2, Pencil,
   AlertTriangle, Copy, Sparkles, Database, ChevronRight, Compass,
-  Upload, Link2,
+  Upload, Link2, Mail, RefreshCw, Calendar, Mic, MicOff, Volume2, VolumeX,
 } from "lucide-react";
+
+const NeuralSphere = dynamic(() => import("./NeuralSphere"), { ssr: false });
 import Papa from "papaparse";
 import { signOut } from "next-auth/react";
 import {
@@ -15,16 +18,28 @@ import {
   custRisk, relatedMemories, todayStr,
 } from "@/lib/engine";
 import type {
-  BobData, BobCustomer, BobInvoice, BobApproval,
+  BobData, BobCustomer, BobInvoice, BobApproval, InboxSignal, CalendarEvent,
 } from "@/lib/types";
 import { composeFollowUp, composeCollection, composeEstimateChase } from "@/lib/composers";
 
 // ─── types ───────────────────────────────────────────────────────────────────
 
+interface SpeechRecogResult { transcript: string }
+interface SpeechRecogResultItem extends ArrayLike<SpeechRecogResult> { isFinal: boolean }
+interface SpeechRecogEvent { results: ArrayLike<SpeechRecogResultItem>; resultIndex: number }
+interface SpeechRecogErrorEvent { error: string }
+interface SpeechRecogInstance {
+  continuous: boolean; interimResults: boolean; lang: string; maxAlternatives: number;
+  onresult: ((e: SpeechRecogEvent) => void) | null;
+  onend: (() => void) | null;
+  onerror: ((e: SpeechRecogErrorEvent) => void) | null;
+  start(): void; stop(): void; abort(): void;
+}
+
 type View =
   | "briefing" | "command" | "customers" | "dossier" | "jobs" | "invoices"
   | "leads" | "followups" | "specialists" | "memories" | "approvals"
-  | "strategy" | "data";
+  | "strategy" | "data" | "inbox";
 
 interface FeedEntry {
   id: string;
@@ -289,72 +304,6 @@ function Gauge({ value, label }: { value: number; label: string }) {
   );
 }
 
-const GLOBE_NODES = [
-  { x: 122, y: 132 }, { x: 198, y: 150 }, { x: 152, y: 192 }, { x: 186, y: 114 },
-  { x: 112, y: 172 }, { x: 208, y: 196 }, { x: 160, y: 96 }, { x: 136, y: 214 },
-];
-const GLOBE_ARCS = [[0, 3], [1, 5], [2, 6], [4, 7], [0, 6]];
-const GLOBE_STARS = Array.from({ length: 40 }, (_, i) => ({ x: ((i * 67) % 314) + 3, y: ((i * 101) % 328) + 3, r: 0.5 + (i % 3) * 0.4, d: (i % 6) * 0.5 }));
-
-function OpsGlobe({ data }: { data: BobData }) {
-  const ar = data.invoices.reduce((s, i) => s + bal(i), 0);
-  const pipe = data.leads.filter((l) => !["won", "lost"].includes(l.status)).reduce((s, l) => s + (Number(l.estimatedValue) || 0), 0);
-  const active = data.jobs.filter((j) => j.status !== "done").length;
-  const topAR = data.customers.map((c) => ({ c, owed: data.invoices.filter((i) => i.customerId === c.id).reduce((s, i) => s + bal(i), 0) })).filter((x) => x.owed > 0).sort((a, b) => b.owed - a.owed).slice(0, 3);
-  const nodes = data.customers.slice(0, GLOBE_NODES.length);
-  let tIdx = topAR[0] ? nodes.findIndex((n) => n.id === topAR[0].c.id) : -1;
-  if (tIdx < 0 && nodes.length) tIdx = 0;
-  const tp = tIdx >= 0 ? GLOBE_NODES[tIdx] : null;
-  const tLeft = tp ? tp.x > 160 : false;
-  return (
-    <div className="bsec globe-panel">
-      <div className="bsec-head"><Compass size={14} /><span>Operations globe — South Florida grid</span></div>
-      <div className="globe-wrap">
-        <svg viewBox="0 0 320 336" className="globe" aria-label="Operations globe">
-          <defs>
-            <radialGradient id="gcore" cx="50%" cy="42%" r="62%"><stop offset="0%" stopColor="rgba(62,197,240,.20)" /><stop offset="70%" stopColor="rgba(62,197,240,.05)" /><stop offset="100%" stopColor="rgba(62,197,240,0)" /></radialGradient>
-            <linearGradient id="gcone" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stopColor="rgba(62,197,240,.26)" /><stop offset="1" stopColor="rgba(62,197,240,0)" /></linearGradient>
-          </defs>
-          {GLOBE_STARS.map((s, i) => <circle key={i} cx={s.x} cy={s.y} r={s.r} className="star" style={{ animationDelay: s.d + "s" }} />)}
-          <path d="M146,316 L174,316 L250,172 L70,172 Z" fill="url(#gcone)" />
-          <ellipse cx="160" cy="318" rx="46" ry="8" className="ped" />
-          <ellipse cx="160" cy="318" rx="27" ry="4.6" className="ped dim" />
-          <ellipse cx="160" cy="318" rx="46" ry="8" className="ped-pulse" />
-          <g className="orbit-a"><ellipse cx="160" cy="160" rx="150" ry="54" className="orbit" /></g>
-          <ellipse cx="160" cy="160" rx="143" ry="143" className="orbit orbit2" />
-          <circle cx="160" cy="160" r="124" className="dring" />
-          <circle cx="160" cy="160" r="110" fill="url(#gcore)" />
-          <ellipse cx="160" cy="160" rx="110" ry="110" className="wire edge" />
-          <ellipse cx="160" cy="104" rx="62" ry="16" className="wire dim" />
-          <ellipse cx="160" cy="122" rx="92" ry="26" className="wire dim" />
-          <ellipse cx="160" cy="160" rx="110" ry="34" className="wire" />
-          <ellipse cx="160" cy="198" rx="92" ry="26" className="wire dim" />
-          <ellipse cx="160" cy="216" rx="62" ry="16" className="wire dim" />
-          <ellipse cx="160" cy="160" rx="2" ry="110" className="wire dim" />
-          <ellipse cx="160" cy="160" rx="110" ry="110" className="wire mer"><animate attributeName="rx" values="110;3;110" dur="7s" repeatCount="indefinite" /></ellipse>
-          <ellipse cx="160" cy="160" rx="78" ry="110" className="wire mer"><animate attributeName="rx" values="78;110;3;78" dur="7s" repeatCount="indefinite" /></ellipse>
-          <ellipse cx="160" cy="160" rx="40" ry="110" className="wire mer dim"><animate attributeName="rx" values="40;110;55;3;40" dur="7s" repeatCount="indefinite" /></ellipse>
-          <line x1="160" y1="54" x2="160" y2="266" className="gsweep" />
-          {GLOBE_ARCS.map(([a, b], i) => (nodes[a] && nodes[b]) ? (<path key={i} className="arc" style={{ animationDelay: (i * 0.3) + "s" }} d={`M${GLOBE_NODES[a].x},${GLOBE_NODES[a].y} Q${(GLOBE_NODES[a].x + GLOBE_NODES[b].x) / 2},${Math.min(GLOBE_NODES[a].y, GLOBE_NODES[b].y) - 44} ${GLOBE_NODES[b].x},${GLOBE_NODES[b].y}`} />) : null)}
-          {GLOBE_NODES.map((p, i) => nodes[i] ? (<g key={i}><circle cx={p.x} cy={p.y} r="3.2" className="gnode" /><circle cx={p.x} cy={p.y} r="3.2" className="gnode-ping" style={{ animationDelay: (i * 0.45) + "s" }} /></g>) : null)}
-          {tp && (<g><g className="target" transform={`translate(${tp.x},${tp.y})`}><path d="M-9,-5 L-9,-9 L-5,-9 M5,-9 L9,-9 L9,-5 M9,5 L9,9 L5,9 M-5,9 L-9,9 L-9,5" /></g><line x1={tp.x + (tLeft ? -10 : 10)} y1={tp.y - 10} x2={tp.x + (tLeft ? -34 : 34)} y2={tp.y - 26} className="tlead" /><text x={tp.x + (tLeft ? -37 : 37)} y={tp.y - 28} textAnchor={tLeft ? "end" : "start"} className="tlabel">{topAR[0] ? `${topAR[0].c.name.slice(0, 14).toUpperCase()} · ${fmt$(topAR[0].owed)}` : "PRIMARY NODE"}</text></g>)}
-          <circle r="3.2" className="gsat"><animateMotion dur="10s" repeatCount="indefinite" path="M 10 160 a 150 54 0 1 0 300 0 a 150 54 0 1 0 -300 0" /></circle>
-          <circle r="2.6" className="gsat2"><animateMotion dur="15s" repeatCount="indefinite" path="M 17 160 a 143 143 0 1 1 286 0 a 143 143 0 1 1 -286 0" /></circle>
-        </svg>
-        <div className="globe-stats mono">
-          <div className="gs-line"><span>NODES</span><span><Count v={data.customers.length} /></span></div>
-          <div className="gs-line"><span>OPEN OPS</span><span><Count v={active} /></span></div>
-          <div className="gs-line"><span>OPEN AR</span><span><Count money v={ar} /></span></div>
-          <div className="gs-line"><span>PIPELINE</span><span><Count money v={pipe} /></span></div>
-          <div className="gs-div" />
-          <div className="gs-sub">TOP AR SIGNALS — TARGET LOCKED</div>
-          {topAR.length === 0 ? <div className="gs-line"><span>ALL CLEAR</span><span>✓</span></div> : topAR.map((x) => (<div key={x.c.id} className="gs-line gold"><span>{x.c.name.slice(0, 18).toUpperCase()}</span><span>{fmt$(x.owed)}</span></div>))}
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function Ticker({ data }: { data: BobData }) {
   const items: string[] = [];
   data.invoices.filter((i) => bal(i) > 0).forEach((i) => items.push(`INV ${i.invoiceNumber || "—"} · ${cName(data, i.customerId).toUpperCase()} · ${fmt$(bal(i))} OPEN`));
@@ -374,12 +323,14 @@ function Ticker({ data }: { data: BobData }) {
 
 function Boot({ data }: { data: BobData }) {
   const [done, setDone] = useState(false);
+  const [fading, setFading] = useState(false);
   const [line, setLine] = useState(0);
   useEffect(() => {
     if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) { setDone(true); return; }
-    const iv = setInterval(() => setLine((l) => l + 1), 280);
-    const to = setTimeout(() => setDone(true), 2300);
-    return () => { clearInterval(iv); clearTimeout(to); };
+    const iv = setInterval(() => setLine((l) => l + 1), 260);
+    const fade = setTimeout(() => setFading(true), 2400);
+    const to = setTimeout(() => setDone(true), 3150);
+    return () => { clearInterval(iv); clearTimeout(fade); clearTimeout(to); };
   }, []);
   if (done) return null;
   const ar = data.invoices.reduce((s, i) => s + bal(i), 0);
@@ -389,14 +340,15 @@ function Boot({ data }: { data: BobData }) {
     "LOADING BUSINESS GRAPH…",
     `CUSTOMERS: ${data.customers.length} · JOBS: ${data.jobs.length} · INVOICES: ${data.invoices.length}`,
     `OPEN AR: ${fmt$(ar)} · PIPELINE: ${fmt$(pipe)}`,
+    "NEURAL SPHERE: MATERIALIZING…",
     "COMMAND ROUTER: ONLINE · AI CORE: LIVE",
     "ALL SYSTEMS NOMINAL — WELCOME BACK, LENNY",
   ];
   return (
-    <div className="boot">
+    <div className={`boot${fading ? " boot-out" : ""}`}>
       <div className="boot-inner">
         <div className="boot-logo">B·O·B</div>
-        {lines.slice(0, line).map((l, i) => <div key={i} className="boot-line">▸ {l}</div>)}
+        {lines.slice(0, line).map((l, i) => <div key={i} className={`boot-line${i === 4 ? " highlight" : ""}`}>▸ {l}</div>)}
         <div className="boot-bar"><div className="boot-fill" /></div>
       </div>
     </div>
@@ -756,7 +708,10 @@ function DataView({ data, refresh, go }: { data: BobData; refresh: () => Promise
   const [report, setReport] = useState<Record<string, number> & { target?: string } | null>(null);
   const [pasted, setPasted] = useState("");
   const [builderMsg, setBuilderMsg] = useState("");
+  const [restoreMsg, setRestoreMsg] = useState("");
+  const [restoreBusy, setRestoreBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const restoreRef = useRef<HTMLInputElement>(null);
   const health = buildHealth(data);
   const ready = readiness(data);
   const T = IMPORT_TARGETS[target];
@@ -796,6 +751,19 @@ function DataView({ data, refresh, go }: { data: BobData; refresh: () => Promise
     } catch { setBuilderMsg("Relationship builder hit an error."); }
   };
 
+  const doRestore = async (file: File) => {
+    if (!window.confirm("Restore from backup? This will REPLACE all current BOB data with the contents of this file. This cannot be undone.")) return;
+    setRestoreBusy(true); setRestoreMsg("");
+    try {
+      const text = await file.text();
+      const json = JSON.parse(text);
+      await apiFetch("/api/restore", JSON_OPTS(json));
+      await refresh();
+      setRestoreMsg("Restore complete — BOB is now running on the backup data.");
+    } catch (e) { setRestoreMsg("Restore failed: " + String(e)); }
+    setRestoreBusy(false);
+  };
+
   const Steps = () => (
     <div className="wiz-steps">
       {["Upload", "Map fields", "Preview", "Validate", "Import", "Report"].map((s, i) => (
@@ -830,12 +798,15 @@ function DataView({ data, refresh, go }: { data: BobData; refresh: () => Promise
           <p className="row-sub" style={{ lineHeight: 1.6 }}>BOB holds your real business data — protect it. Download a full backup after every work session.</p>
           <div className="btn-row">
             <button className="btn btn-gold btn-sm" onClick={async () => { const d = await apiFetch("/api/backup"); download(`bob-backup-${todayStr()}.json`, JSON.stringify(d, null, 2), "application/json"); }}>Full backup (JSON)</button>
+            <button className="btn btn-sm" disabled={restoreBusy} onClick={() => restoreRef.current?.click()}>{restoreBusy ? "Restoring…" : "Restore from backup"}</button>
+            <input ref={restoreRef} type="file" accept=".json,application/json" style={{ display: "none" }} onChange={(e) => { const f = e.target.files?.[0]; if (f) doRestore(f); e.target.value = ""; }} />
           </div>
           <div className="btn-row" style={{ marginTop: 6 }}>
             {(["customers", "jobs", "invoices"] as const).map((k) => (
               <button key={k} className="btn btn-sm" onClick={() => download(`bob-${k}-${todayStr()}.csv`, Papa.unparse(data[k] as unknown as object[]), "text/csv")}>{LABELS[k]} CSV</button>
             ))}
           </div>
+          {restoreMsg && <div className="row-sub" style={{ marginTop: 8, color: restoreMsg.includes("failed") ? "var(--red)" : "var(--green)" }}>{restoreMsg}</div>}
         </div>
       </div>
       <div className="dos-block" style={{ marginTop: 18 }}>
@@ -952,9 +923,108 @@ function DataView({ data, refresh, go }: { data: BobData; refresh: () => Promise
   );
 }
 
+// ─── inbox view ───────────────────────────────────────────────────────────────
+
+const SIGNAL_TONE: Record<string, string> = { lead: "cyan", cash_signal: "gold", customer_thread: "green", ignore: "dim" };
+const SIGNAL_LABEL: Record<string, string> = { lead: "New lead", cash_signal: "Cash signal", customer_thread: "Customer thread", ignore: "Ignored" };
+
+function InboxView({ signals, status, scanned, onScan, onDraft }: {
+  signals: InboxSignal[] | null;
+  status: "idle" | "scanning" | "done" | "error";
+  scanned: number;
+  onScan: () => void;
+  onDraft: (a: Partial<BobApproval>) => void;
+}) {
+  const leads = (signals || []).filter((s) => s.category === "lead");
+  const cash = (signals || []).filter((s) => s.category === "cash_signal");
+  const threads = (signals || []).filter((s) => s.category === "customer_thread");
+
+  return (
+    <div>
+      <div className="view-head">
+        <h2 className="display">Inbox</h2>
+        <button className="btn btn-gold" onClick={onScan} disabled={status === "scanning"}>
+          {status === "scanning" ? <><RefreshCw size={14} className="spin" /> Scanning…</> : <><Mail size={14} /> Scan inbox</>}
+        </button>
+      </div>
+      <div className="honesty">
+        BOB reads your inbox — it <b>never sends, labels, archives, or deletes</b> anything. Drafts land in the outbox; nothing leaves without your approval.
+      </div>
+
+      {status === "idle" && !signals && (
+        <div className="empty">
+          <Mail size={22} strokeWidth={1.5} />
+          <div className="empty-t">Inbox not yet scanned</div>
+          <div className="empty-s">Tap Scan inbox — BOB reads the last 35 messages, identifies leads and cash signals, and drafts replies for your approval.</div>
+          <button className="btn btn-gold" onClick={onScan}><Mail size={14} /> Scan inbox now</button>
+        </div>
+      )}
+
+      {status === "error" && (
+        <div className="honesty" style={{ color: "var(--red)", borderColor: "var(--red)" }}>
+          Gmail isn&apos;t connected. Sign out and sign back in — when Google asks for permissions, approve &ldquo;Read your Gmail messages.&rdquo;
+        </div>
+      )}
+
+      {signals && (
+        <>
+          <div className="bgrid" style={{ marginBottom: 16 }}>
+            <div className="bsec bsec-cyan"><div className="bsec-head"><Target size={14} /><span>New leads</span></div><div className="score-num mono">{leads.length}</div></div>
+            <div className="bsec bsec-gold"><div className="bsec-head"><FileText size={14} /><span>Cash signals</span></div><div className="score-num mono">{cash.length}</div></div>
+            <div className="bsec bsec-green"><div className="bsec-head"><Users size={14} /><span>Customer threads</span></div><div className="score-num mono">{threads.length}</div></div>
+          </div>
+          <div className="ob-label">{scanned} messages scanned · {signals.length} signal{signals.length !== 1 ? "s" : ""} found</div>
+          {signals.length === 0 && <div className="row-sub" style={{ marginTop: 8 }}>Nothing actionable in this batch — pipeline and inbox look clear.</div>}
+          {(["lead", "cash_signal", "customer_thread"] as const).map((cat) => {
+            const items = signals.filter((s) => s.category === cat);
+            if (!items.length) return null;
+            return (
+              <div key={cat} className="ob-group">
+                <div className="ob-label">{SIGNAL_LABEL[cat]}</div>
+                {items.map((s) => (
+                  <div key={s.messageId} className="ob-card">
+                    <div className="ob-top">
+                      <div>
+                        <div className="row-title">
+                          {s.subject || "(no subject)"}
+                          {" "}<span className={`pill pill-${SIGNAL_TONE[s.category]}`}>{SIGNAL_LABEL[s.category]}</span>
+                        </div>
+                        <div className="row-sub">From: {s.from}{s.matchedCustomer ? ` · Matches: ${s.matchedCustomer}` : ""}</div>
+                      </div>
+                    </div>
+                    <div className="inbox-summary">{s.summary}</div>
+                    {s.suggestedAction && <div className="inbox-action"><AlertTriangle size={12} /> {s.suggestedAction}</div>}
+                    {s.snippet && <div className="ob-body" style={{ marginTop: 8 }}>{s.snippet}</div>}
+                    {s.draftBody && (
+                      <div className="btn-row" style={{ marginTop: 10 }}>
+                        <button className="btn btn-gold btn-sm" onClick={() => onDraft({
+                          id: crypto.randomUUID(),
+                          type: "email",
+                          recipient: s.from,
+                          subject: s.draftSubject || `Re: ${s.subject}`,
+                          body: s.draftBody!,
+                          relatedType: s.matchedCustomerId ? "customer" : null,
+                          relatedId: s.matchedCustomerId || null,
+                          status: "pending",
+                        })}>
+                          <Send size={13} /> Queue draft reply
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            );
+          })}
+        </>
+      )}
+    </div>
+  );
+}
+
 // ─── briefing view ────────────────────────────────────────────────────────────
 
-function Briefing({ data, go, run }: { data: BobData; go: (v: View) => void; run: (text: string) => void }) {
+function Briefing({ data, go, run, inboxSignals, calendarEvents, rippleTick }: { data: BobData; go: (v: View) => void; run: (text: string) => void; inboxSignals?: InboxSignal[] | null; calendarEvents?: CalendarEvent[] | null; rippleTick?: boolean }) {
   const b = buildBriefing(data);
   const hour = new Date().getHours();
   const greet = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
@@ -1010,9 +1080,62 @@ function Briefing({ data, go, run }: { data: BobData; go: (v: View) => void; run
           <button key={c} className="chip" onClick={() => run(c)}>{c}</button>
         ))}
       </div>
+      {inboxSignals && inboxSignals.length > 0 && (
+        <div className="bsec bsec-cyan" style={{ marginBottom: 14, cursor: "pointer" }} onClick={() => go("inbox")}>
+          <div className="bsec-head"><Mail size={14} /><span>Inbox signals</span><ChevronRight size={14} className="bsec-go" /></div>
+          {(() => {
+            const leads = inboxSignals.filter((s) => s.category === "lead").length;
+            const cash = inboxSignals.filter((s) => s.category === "cash_signal").length;
+            const threads = inboxSignals.filter((s) => s.category === "customer_thread").length;
+            return (
+              <>
+                {leads > 0 && <div className="bline"><span>New leads in inbox</span><span className="mono">{leads}</span></div>}
+                {cash > 0 && <div className="bline"><span>Cash signals</span><span className="mono">{cash}</span></div>}
+                {threads > 0 && <div className="bline"><span>Customer threads</span><span className="mono">{threads}</span></div>}
+                <div className="bline"><span>Top signal</span><span className="mono" style={{ maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{inboxSignals[0].subject.slice(0, 36)}</span></div>
+              </>
+            );
+          })()}
+        </div>
+      )}
+      {calendarEvents && calendarEvents.length > 0 && (
+        <div className="bsec bsec-dim" style={{ marginBottom: 14 }}>
+          <div className="bsec-head"><Calendar size={14} /><span>Upcoming — next {calendarEvents.length} event{calendarEvents.length !== 1 ? "s" : ""}</span></div>
+          {calendarEvents.slice(0, 5).map((ev) => {
+            const dt = ev.allDay
+              ? ev.start
+              : new Date(ev.start).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+            return (
+              <div key={ev.id} className="bline">
+                <span>{ev.summary.slice(0, 44)}</span>
+                <span className="mono" style={{ fontSize: "0.72rem", opacity: 0.7 }}>{String(dt)}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
       <MorningReport data={data} />
       <Ticker data={data} />
-      <OpsGlobe data={data} />
+      <div className="bsec sphere-panel">
+        <div className="bsec-head"><Compass size={14} /><span>Neural Operations Sphere — South Florida grid</span></div>
+        <div className="sphere-wrap">
+          <div className="sphere-canvas-wrap">
+            <NeuralSphere data={data} ripple={rippleTick} />
+          </div>
+          <div className="globe-stats mono">
+            <div className="gs-line"><span>NODES</span><span><Count v={data.customers.length} /></span></div>
+            <div className="gs-line"><span>OPEN OPS</span><span><Count v={data.jobs.filter((j) => j.status !== "done").length} /></span></div>
+            <div className="gs-line"><span>OPEN AR</span><span><Count money v={data.invoices.reduce((s, i) => s + bal(i), 0)} /></span></div>
+            <div className="gs-line"><span>PIPELINE</span><span><Count money v={data.leads.filter((l) => !["won", "lost"].includes(l.status)).reduce((s, l) => s + (Number(l.estimatedValue) || 0), 0)} /></span></div>
+            <div className="gs-div" />
+            <div className="gs-sub">TOP AR SIGNALS — TARGET LOCKED</div>
+            {(() => {
+              const topAR = data.customers.map((c) => ({ c, owed: data.invoices.filter((i) => i.customerId === c.id).reduce((s, i) => s + bal(i), 0) })).filter((x) => x.owed > 0).sort((a, b) => b.owed - a.owed).slice(0, 3);
+              return topAR.length === 0 ? <div className="gs-line"><span>ALL CLEAR</span><span>✓</span></div> : topAR.map((x) => (<div key={x.c.id} className="gs-line gold"><span>{x.c.name.slice(0, 18).toUpperCase()}</span><span>{fmt$(x.owed)}</span></div>));
+            })()}
+          </div>
+        </div>
+      </div>
       <div className="focus-card">
         <div className="focus-label">Recommended focus</div>
         {b.focus.map((f, i) => <div key={i} className="focus-line"><span className="focus-num mono">{i + 1}</span>{f}</div>)}
@@ -1094,16 +1217,35 @@ export default function BobApp() {
   const [cmd, setCmd] = useState("");
   const [memQ, setMemQ] = useState("");
   const [dossier, setDossier] = useState<string | null>(null);
+  const [inboxSignals, setInboxSignals] = useState<InboxSignal[] | null>(null);
+  const [inboxStatus, setInboxStatus] = useState<"idle" | "scanning" | "done" | "error">("idle");
+  const [inboxScanned, setInboxScanned] = useState(0);
+  const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[] | null>(null);
+  const [isListening, setIsListening] = useState(false);
+  const [voiceOn, setVoiceOn] = useState(false);
+  const [rippleTick, setRippleTick] = useState(false);
+  const [voiceSupported, setVoiceSupported] = useState(true);
   const histRef = useRef<string[]>([]);
   const histPos = useRef(-1);
   const inputRef = useRef<HTMLInputElement>(null);
+  const recognitionRef = useRef<SpeechRecogInstance | null>(null);
+  const continuousListenRef = useRef(false);
+  const runCommandRef = useRef<(text: string) => Promise<void>>(async () => {});
 
   const refresh = useCallback(async () => {
     const d = await apiFetch("/api/data");
     setData({ ...EMPTY, ...d });
+    setRippleTick((t) => !t);
   }, []);
 
   useEffect(() => { refresh(); }, [refresh]);
+
+  useEffect(() => {
+    // Fetch calendar in background — silent fail if not connected yet
+    apiFetch("/api/calendar/events")
+      .then((res) => { if (res.events) setCalendarEvents(res.events as CalendarEvent[]); })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -1114,6 +1256,86 @@ export default function BobApp() {
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, []);
+
+  // ── Speech recognition setup ──
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const W = window as unknown as Record<string, new () => SpeechRecogInstance>;
+    const SR = W.SpeechRecognition || W.webkitSpeechRecognition;
+    if (!SR) { setVoiceSupported(false); return; }
+
+    const rec = new SR();
+    rec.continuous = true;           // Keep open across multiple commands
+    rec.interimResults = true;       // Show live transcript in input
+    rec.lang = "en-US";
+    rec.maxAlternatives = 1;
+
+    rec.onresult = (e) => {
+      // Walk results from resultIndex forward, process only final ones
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const result = e.results[i];
+        if (!result) continue;
+        const transcript = result[0]?.transcript?.trim();
+        if (!transcript) continue;
+        if (result.isFinal) {
+          setCmd("");
+          runCommandRef.current(transcript);
+        } else {
+          // Show interim transcript in command bar
+          setCmd(transcript);
+        }
+      }
+    };
+
+    rec.onend = () => {
+      // `continuous=true` normally only fires onend if stopped, aborted, or on error.
+      // If we're still supposed to be listening, restart after a brief delay.
+      if (continuousListenRef.current) {
+        setTimeout(() => {
+          if (continuousListenRef.current) {
+            try { rec.start(); } catch { /* already starting */ }
+          }
+        }, 120);
+      } else {
+        setIsListening(false);
+      }
+    };
+
+    rec.onerror = (e) => {
+      // 'no-speech' isn't a real error — ignore it, recognition stays open
+      if (e.error === "no-speech") return;
+      // 'aborted' happens when we call rec.stop() intentionally
+      if (e.error === "aborted") return;
+      // Any real error stops listening
+      continuousListenRef.current = false;
+      setIsListening(false);
+    };
+
+    recognitionRef.current = rec;
+  }, []);
+
+  const speak = useCallback((text: string) => {
+    if (!voiceOn || typeof window === "undefined" || !window.speechSynthesis) return;
+    window.speechSynthesis.cancel();
+    const utt = new SpeechSynthesisUtterance(text.replace(/[$,]/g, (c) => c === "$" ? " dollars " : " ").slice(0, 400));
+    utt.rate = 1.05;
+    utt.pitch = 1;
+    window.speechSynthesis.speak(utt);
+  }, [voiceOn]);
+
+  const toggleListen = useCallback(() => {
+    const rec = recognitionRef.current;
+    if (!rec) return;
+    if (isListening) {
+      continuousListenRef.current = false;
+      try { rec.stop(); } catch { /* already stopped */ }
+      setIsListening(false);
+      setCmd("");
+    } else {
+      continuousListenRef.current = true;
+      try { rec.start(); setIsListening(true); } catch { /* already running */ }
+    }
+  }, [isListening]);
 
   const go = useCallback((v: View) => setView(v), []);
 
@@ -1154,11 +1376,34 @@ export default function BobApp() {
       if (res.effect?.openForm) { setModal({ type: res.effect.openForm }); setFeed((f) => f.filter((e) => e.id !== entryId)); return; }
       if (res.effect?.openDossier) { setDossier(res.effect.openDossier); setView("dossier"); setFeed((f) => f.filter((e) => e.id !== entryId)); return; }
       const goto = res.goto;
-      setFeed((f) => f.map((e) => e.id === entryId ? { ...e, res: { text: res.text || "Done.", items: res.items, goto } } : e));
+      const replyText = res.text || "Done.";
+      setFeed((f) => f.map((e) => e.id === entryId ? { ...e, res: { text: replyText, items: res.items, goto } } : e));
+      speak(replyText);
     } catch {
-      setFeed((f) => f.map((e) => e.id === entryId ? { ...e, res: { text: "The router hit an error — try rephrasing, or say \"help\" for fast commands." } } : e));
+      const errText = "The router hit an error — try rephrasing, or say \"help\" for fast commands.";
+      setFeed((f) => f.map((e) => e.id === entryId ? { ...e, res: { text: errText } } : e));
     }
-  }, [data, refresh]);
+  }, [data, refresh, speak]);
+
+  // keep a stable ref so SpeechRecognition onresult can call the latest version
+  useEffect(() => { runCommandRef.current = runCommand; }, [runCommand]);
+
+  const scanInbox = useCallback(async () => {
+    setInboxStatus("scanning");
+    setView("inbox");
+    try {
+      const res = await apiFetch("/api/gmail/scan", { method: "POST" });
+      if (res.error === "gmail_not_connected") {
+        setInboxStatus("error");
+        return;
+      }
+      setInboxSignals(res.signals || []);
+      setInboxScanned(res.scanned || 0);
+      setInboxStatus("done");
+    } catch {
+      setInboxStatus("error");
+    }
+  }, []);
 
   if (!data) {
     return (
@@ -1171,9 +1416,12 @@ export default function BobApp() {
   const b = buildBriefing(data);
   const memHits = memQ ? data.memories.filter((m) => (m.title + m.content + m.category).toLowerCase().includes(memQ.toLowerCase())) : data.memories;
 
+  const inboxBadge = inboxSignals ? inboxSignals.filter((s) => s.category === "lead" || s.category === "cash_signal").length || "" : "";
+
   const NAV: [View, string, React.ReactNode, string | number][] = [
     ["briefing", "Briefing", <LayoutDashboard key="b" size={16} />, b.overdue.length || b.blockers.length ? "!" : ""],
     ["command", "Command", <TerminalSquare key="c" size={16} />, ""],
+    ["inbox", "Inbox", <Mail key="ibx" size={16} />, inboxBadge],
     ["customers", "Customers", <Users key="u" size={16} />, data.customers.length || ""],
     ["jobs", "Jobs", <Hammer key="j" size={16} />, b.atRisk.length || ""],
     ["invoices", "Invoices", <FileText key="inv" size={16} />, b.overdue.length || ""],
@@ -1261,7 +1509,7 @@ export default function BobApp() {
         </nav>
         <div className="side-foot">
           <div className={`sys-status ${buildHealth(data).length ? "warn" : ""}`}><span className="sys-dot" /> {buildHealth(data).length ? `${buildHealth(data).length} DATA FLAG${buildHealth(data).length > 1 ? "S" : ""}` : "SYSTEMS NOMINAL"}</div>
-          <div className="src-note">Database: <b>live</b>. AI router: <b>live</b>.<br />Gmail / HCP: <b>not connected</b> — no fake integrations.</div>
+          <div className="src-note">Database: <b>live</b>. AI: <b>live</b>.<br />Gmail: <b>{inboxSignals ? "scanned" : "tap Inbox"}</b>. Calendar: <b>{calendarEvents ? `${calendarEvents.length} upcoming` : "pending re-auth"}</b>.<br />Backups: <b>nightly auto + manual</b>.</div>
           <button className="btn btn-sm" onClick={() => signOut({ callbackUrl: "/login" })}>Sign out</button>
         </div>
       </aside>
@@ -1285,11 +1533,33 @@ export default function BobApp() {
               else if (e.key === "ArrowDown") { e.preventDefault(); const h = histRef.current; if (histPos.current <= 0) { histPos.current = -1; setCmd(""); return; } histPos.current--; setCmd(h[histPos.current]); }
             }}
           />
+          {voiceSupported ? (
+            <>
+              <button
+                className={`mic-btn${isListening ? " mic-active" : ""}`}
+                onClick={toggleListen}
+                title={isListening ? "Listening — click to stop" : "Click to speak a command"}
+                aria-label={isListening ? "Stop voice input" : "Start voice input"}
+              >
+                {isListening ? <MicOff size={15} /> : <Mic size={15} />}
+              </button>
+              <button
+                className={`voice-toggle${voiceOn ? " on" : ""}`}
+                onClick={() => setVoiceOn((v) => !v)}
+                title={voiceOn ? "Voice replies on — click to silence" : "Voice replies off — click to enable"}
+              >
+                {voiceOn ? <Volume2 size={14} /> : <VolumeX size={14} />}
+              </button>
+            </>
+          ) : (
+            <span className="voice-no-support">Voice: Chrome only</span>
+          )}
           <button className="btn btn-gold btn-sm" onClick={() => runCommand(cmd)}>Run</button>
         </div>
         <div className="content">
-          {view === "briefing" && <Briefing data={data} go={go} run={runCommand} />}
+          {view === "briefing" && <Briefing data={data} go={go} run={runCommand} inboxSignals={inboxSignals} calendarEvents={calendarEvents} rippleTick={rippleTick} />}
           {view === "command" && <CommandView feed={feed} go={go} />}
+          {view === "inbox" && <InboxView signals={inboxSignals} status={inboxStatus} scanned={inboxScanned} onScan={scanInbox} onDraft={addToOutbox} />}
           {view === "strategy" && <StrategyView data={data} />}
           {view === "customers" && <ListView {...listProps("customers")} onEdit={(r) => { setDossier(r.id as string); setView("dossier"); }} />}
           {view === "dossier" && dossier && <Dossier id={dossier} data={data} go={go} onEdit={(r) => setModal({ type: "customers", record: r as unknown as AnyRecord })} onDraft={draftFor} />}

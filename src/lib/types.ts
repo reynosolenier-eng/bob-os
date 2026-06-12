@@ -130,6 +130,32 @@ export interface BobData {
   specialists: BobSpecialist[];
 }
 
+export interface InboxSignal {
+  messageId: string;
+  threadId: string;
+  from: string;
+  subject: string;
+  snippet: string;
+  date: string;
+  category: "lead" | "cash_signal" | "customer_thread" | "ignore";
+  summary: string;
+  suggestedAction: string | null;
+  matchedCustomer: string | null;
+  matchedCustomerId: string | null;
+  draftSubject: string | null;
+  draftBody: string | null;
+}
+
+export interface CalendarEvent {
+  id: string;
+  summary: string;
+  description: string | null;
+  location: string | null;
+  start: string;
+  end: string;
+  allDay: boolean;
+}
+
 export interface CommandResult {
   text?: string;
   items?: Array<{ title: string; sub?: string; right?: string }>;
