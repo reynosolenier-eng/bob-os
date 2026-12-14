@@ -3,7 +3,7 @@
 
 import type {
   BobData, BobCustomer, BobInvoice, BobJob, BobLead,
-  BobFollowUp, BobMemory, CommandResult
+  BobFollowUp, BobMemory, BobMessage, CommandResult
 } from "./types";
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -270,6 +270,52 @@ export function readiness(d: BobData) {
   return { score, label, total, imported, linked, missing: rel.length - linked };
 }
 
+// ── today's ops ──────────────────────────────────────────────────────────────
+
+export function buildToday(d: BobData) {
+  const today = todayStr();
+  const activeJobs = d.jobs.filter((j) => j.status === "active");
+  const startingToday = d.jobs.filter((j) => j.startDate === today && j.status === "scheduled");
+  const fupsDueToday = d.followups.filter((f) => f.status !== "done" && (!f.dueDate || f.dueDate <= today));
+  const leadsDueToday = d.leads.filter((l) => !["won", "lost"].includes(l.status) && l.nextFollowUp && l.nextFollowUp <= today);
+  const invDueToday = d.invoices.filter((i) => i.dueDate === today && bal(i) > 0);
+  const overdue = d.invoices.filter((i) => invStatus(i) === "overdue");
+  const highFups = d.followups.filter((f) => f.status !== "done" && f.priority === "high");
+  return { activeJobs, startingToday, fupsDueToday, leadsDueToday, invDueToday, overdue, highFups };
+}
+
+// ── revenue / MTD ─────────────────────────────────────────────────────────────
+
+export function buildRevenue(d: BobData) {
+  const now = new Date();
+  const monthStart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
+  const paidThisMonth = d.invoices.filter((i) => invStatus(i) === "paid" && (i.updatedAt || i.createdAt) >= monthStart);
+  const partialThisMonth = d.invoices.filter((i) => Number(i.amountPaid) > 0 && (i.updatedAt || i.createdAt) >= monthStart && invStatus(i) !== "paid");
+  const collectedFull = paidThisMonth.reduce((s, i) => s + Number(i.amount), 0);
+  const collectedPartial = partialThisMonth.reduce((s, i) => s + Number(i.amountPaid), 0);
+  const collected = collectedFull + collectedPartial;
+  const openAR = d.invoices.reduce((s, i) => s + bal(i), 0);
+  const pipeline = d.leads.filter((l) => !["won", "lost"].includes(l.status)).reduce((s, l) => s + (Number(l.estimatedValue) || 0), 0);
+  const scheduledValue = d.jobs.filter((j) => j.status === "scheduled").reduce((s, j) => s + (Number(j.amount) || 0), 0);
+  const activeValue = d.jobs.filter((j) => j.status === "active").reduce((s, j) => s + (Number(j.amount) || 0), 0);
+  return { collected, openAR, pipeline, scheduledValue, activeValue, monthStart };
+}
+
+// ── global search ─────────────────────────────────────────────────────────────
+
+export function searchAll(d: BobData, q: string) {
+  const s = q.toLowerCase().trim();
+  if (!s || s.length < 2) return { customers: [], jobs: [], invoices: [], leads: [], memories: [] };
+  const hit = (v: unknown) => String(v || "").toLowerCase().includes(s);
+  return {
+    customers: d.customers.filter((c) => hit(c.name) || hit(c.phone) || hit(c.email) || hit(c.address) || hit(c.notes)).slice(0, 5),
+    jobs: d.jobs.filter((j) => hit(j.title) || hit(j.scope) || hit(j.nextAction) || hit(cName(d, j.customerId))).slice(0, 4),
+    invoices: d.invoices.filter((i) => hit(i.invoiceNumber) || hit(cName(d, i.customerId)) || hit(i.notes)).slice(0, 4),
+    leads: d.leads.filter((l) => hit(l.name) || hit(l.serviceNeeded) || hit(l.phone) || hit(l.email)).slice(0, 4),
+    memories: d.memories.filter((m) => hit(m.title) || hit(m.content)).slice(0, 3),
+  };
+}
+
 // ── snapshot for AI ───────────────────────────────────────────────────────────
 
 export function snapshot(d: BobData) {
@@ -286,6 +332,16 @@ export function snapshot(d: BobData) {
     rent_a_trade_specialists: d.specialists.map((s) => ({ name: s.name, trade: s.trade, profile: s.profileStatus, onboarding: s.onboarding, next_action: s.nextAction })),
     memory: d.memories.map((m) => ({ category: m.category, title: m.title, content: m.content })),
     drafts_pending_approval: d.approvals.filter((a) => a.status === "pending").length,
+    recent_messages: (d.messages || []).slice(0, 30).map((m: BobMessage) => ({
+      source: m.source,
+      from: m.from,
+      subject: m.subject,
+      summary: m.summary || m.body?.slice(0, 120),
+      category: m.category,
+      customer: m.customerId ? cName(d, m.customerId) : null,
+      received: m.receivedAt,
+      is_read: m.isRead,
+    })),
   });
 }
 
@@ -319,20 +375,42 @@ export function route(raw: string, d: BobData): CommandResult {
 
   if (/^(help|what can you do|commands)/.test(q))
     return {
-      text: "I route commands to the engine. Try:",
+      text: "Talk to me in plain English. Some examples:",
       items: [
         "what needs attention today", "show overdue invoices", "what's the cash situation",
-        "show active jobs", "what is blocked", "draft follow-up for [customer]",
-        "summarize [customer]", "search memory [topic]", "show rent a trade",
-        "add customer / job / invoice / lead / memory",
+        "show active jobs", "what is blocked", "draft a follow-up for [customer]",
+        "what does [customer] owe me", "start a new customer", "add a job for [name]",
+        "summarize [customer]", "show me [customer]", "search memory [topic]",
+        "show rent a trade", "add customer / job / invoice / lead",
       ].map((t) => ({ title: t })),
     };
 
-  const add = q.match(/^add (a )?(customer|job|invoice|lead|memory|specialist|follow.?up)/);
+  const add = q.match(/^(add|create|new|start|begin)(?: a new| a| an| new)? (customer|job|invoice|lead|memory|specialist|follow.?up)/);
   if (add) {
     const map: Record<string, string> = { customer: "customers", job: "jobs", invoice: "invoices", lead: "leads", memory: "memories", specialist: "specialists" };
     const type = map[add[2]] || "followups";
     return { text: `Opening the ${add[2]} form.`, effect: { openForm: type } };
+  }
+
+  // "what do I owe X" / "what does X owe me" / "X owes me" / "balance for X"
+  const owes =
+    q.match(/what do i owe (.+?)(?:\?|$)/) ||
+    q.match(/what does (.+?) owe(?:\s|$)/) ||
+    q.match(/what (?:is the balance (?:for|on) )(.+?)(?:\?|$)/) ||
+    q.match(/(.+?) owe(?:s)? me/) ||
+    q.match(/(?:balance for|owed by) (.+?)(?:\?|$)/);
+  if (owes) {
+    const c = findCustomer(d, owes[1].trim());
+    if (!c) return { text: `No customer matching "${owes[1].trim()}" in the system. Try "add customer" to create them.` };
+    const invs = d.invoices.filter((i) => i.customerId === c.id);
+    const owed = invs.reduce((s, i) => s + bal(i), 0);
+    const overdue = invs.filter((i) => invStatus(i) === "overdue");
+    if (invs.length === 0) return { text: `${c.name} has no invoices in the system — nothing on the books.`, goto: "invoices" };
+    return {
+      text: `${c.name} owes ${fmt$(owed)} across ${invs.length} invoice${invs.length !== 1 ? "s" : ""}${overdue.length ? ` — ${overdue.length} overdue` : ""}.`,
+      items: invs.map((i) => ({ title: `#${i.invoiceNumber || "—"} · ${fmt$(i.amount)}`, sub: `due ${i.dueDate || "—"} · ${invStatus(i)}`, right: fmt$(bal(i)) + " open" })),
+      goto: "invoices",
+    };
   }
 
   if (/customers? with overdue/.test(q)) {
@@ -470,6 +548,122 @@ export function route(raw: string, d: BobData): CommandResult {
     const due = [...b.fupsDue.map((f) => ({ title: cName(d, f.customerId), sub: f.message, right: f.priority })), ...b.leadFups.map((l) => ({ title: l.name, sub: l.serviceNeeded || "lead follow-up", right: fmt$(l.estimatedValue) }))];
     if (!due.length && !b.newLeads.length) return { text: "No follow-ups due and no new leads. Pipeline could use feeding." };
     return { text: `${due.length} follow-up${due.length !== 1 ? "s" : ""} due, ${b.newLeads.length} new lead${b.newLeads.length !== 1 ? "s" : ""}.`, items: [...due, ...b.newLeads.map((l) => ({ title: l.name + " (new)", sub: l.serviceNeeded || "", right: fmt$(l.estimatedValue) }))], goto: "leads" };
+  }
+
+  if (/^(today|what.s (on |happening )?today|today.s schedule|ops today)/.test(q)) {
+    const t = buildToday(d);
+    const items: Array<{ title: string; sub?: string; right?: string }> = [];
+    t.startingToday.forEach((j) => items.push({ title: `▸ ${j.title}`, sub: "starting today · " + cName(d, j.customerId), right: fmt$(j.amount) }));
+    t.activeJobs.slice(0, 3).forEach((j) => items.push({ title: j.title, sub: `active · ${j.nextAction || "no next action"}`, right: cName(d, j.customerId) }));
+    t.fupsDueToday.slice(0, 3).forEach((f) => items.push({ title: cName(d, f.customerId), sub: f.message.slice(0, 60), right: f.priority + " fup" }));
+    t.leadsDueToday.slice(0, 2).forEach((l) => items.push({ title: l.name, sub: l.serviceNeeded || "lead", right: fmt$(l.estimatedValue) + " pipeline" }));
+    t.invDueToday.forEach((i) => items.push({ title: cName(d, i.customerId), sub: `INV #${i.invoiceNumber || "—"} due TODAY`, right: fmt$(bal(i)) }));
+    if (!items.length) return { text: "Nothing is formally scheduled for today. Good time to get ahead on follow-ups or pipeline.", goto: "briefing" };
+    const total = t.startingToday.length + t.activeJobs.length + t.fupsDueToday.length + t.leadsDueToday.length + t.invDueToday.length;
+    return { text: `Today: ${t.activeJobs.length} active job${t.activeJobs.length !== 1 ? "s" : ""}, ${t.fupsDueToday.length + t.leadsDueToday.length} follow-up${t.fupsDueToday.length + t.leadsDueToday.length !== 1 ? "s" : ""} due, ${t.invDueToday.length} invoice${t.invDueToday.length !== 1 ? "s" : ""} due — ${total} items.`, items, goto: "briefing" };
+  }
+
+  if (/revenue|collected|how much (have i |did i )?(make|collect|earn|get paid)|mtd|month.to.date|month(ly)? (total|earnings|income)/.test(q)) {
+    const r = buildRevenue(d);
+    return {
+      text: `Revenue picture: ${fmt$(r.collected)} collected this month, ${fmt$(r.openAR)} open AR, ${fmt$(r.pipeline)} in pipeline.`,
+      items: [
+        { title: "Collected this month", right: fmt$(r.collected) },
+        { title: "Open AR (uncollected)", right: fmt$(r.openAR) },
+        { title: "Active jobs value", right: fmt$(r.activeValue) },
+        { title: "Scheduled jobs value", right: fmt$(r.scheduledValue) },
+        { title: "Pipeline (leads)", right: fmt$(r.pipeline) },
+      ],
+      goto: "invoices",
+    };
+  }
+
+  if (/high.?priority|urgent|most (important|critical|pressing)/.test(q)) {
+    const t = buildToday(d);
+    const items: Array<{ title: string; sub?: string; right?: string }> = [];
+    t.overdue.slice(0, 3).forEach((i) => items.push({ title: `OVERDUE — ${cName(d, i.customerId)}`, sub: `#${i.invoiceNumber || "—"} due ${i.dueDate}`, right: fmt$(bal(i)) }));
+    b.blockers.slice(0, 2).forEach((j) => items.push({ title: `BLOCKED — ${j.title}`, sub: j.blockers || "", right: cName(d, j.customerId) }));
+    t.highFups.slice(0, 3).forEach((f) => items.push({ title: cName(d, f.customerId), sub: f.message.slice(0, 60), right: "HIGH fup" }));
+    t.leadsDueToday.slice(0, 2).forEach((l) => items.push({ title: l.name, sub: l.serviceNeeded || "", right: fmt$(l.estimatedValue) }));
+    if (!items.length) return { text: "Nothing high-priority right now. Inbox is clean — go build pipeline.", goto: "briefing" };
+    return { text: `${items.length} high-priority item${items.length !== 1 ? "s" : ""} — overdue cash, blockers, and urgent follow-ups:`, items, goto: "briefing" };
+  }
+
+  if (/who (to |should i )?call|need.* call|calls? (today|now)|who.s (waiting|expecting)/.test(q)) {
+    const callList = d.customers.map((c) => {
+      const owed = d.invoices.filter((i) => i.customerId === c.id && bal(i) > 0).reduce((s, i) => s + bal(i), 0);
+      const hasFup = d.followups.some((f) => f.customerId === c.id && f.status !== "done" && (!f.dueDate || f.dueDate <= todayStr()));
+      const hasLead = d.leads.some((l) => l.status !== "won" && l.status !== "lost" && l.nextFollowUp && l.nextFollowUp <= todayStr() && (l.phone === c.phone || l.email === c.email || normName(l.name) === normName(c.name)));
+      const score = (owed > 0 ? 3 : 0) + (hasFup ? 2 : 0) + (hasLead ? 1 : 0);
+      return { c, owed, hasFup, hasLead, score };
+    }).filter((x) => x.score > 0).sort((a, b) => b.score - a.score);
+    if (!callList.length) return { text: "No urgent calls right now. Everybody is up to date.", goto: "customers" };
+    return {
+      text: `${callList.length} customer${callList.length !== 1 ? "s" : ""} need a call — ranked by urgency:`,
+      items: callList.slice(0, 8).map((x) => ({ title: x.c.name, sub: x.c.phone || "no phone" + (x.hasFup ? " · follow-up due" : "") + (x.hasLead ? " · lead pending" : ""), right: x.owed > 0 ? fmt$(x.owed) + " owed" : "" })),
+      goto: "customers",
+    };
+  }
+
+  if (/no (next )?action|missing (next )?action|jobs? without (next )?action/.test(q)) {
+    const hits = d.jobs.filter((j) => j.status !== "done" && !(j.nextAction || "").trim());
+    if (!hits.length) return { text: "Every open job has a next action. Solid." };
+    return { text: `${hits.length} open job${hits.length !== 1 ? "s" : ""} with no next action — they'll stall:`, items: hits.map((j) => ({ title: j.title, sub: cName(d, j.customerId) + " · " + j.status, right: fmt$(j.amount) })), goto: "jobs" };
+  }
+
+  if (/this week|week.s (schedule|jobs|work)|what.s (this )?week/.test(q)) {
+    const weekEnd = new Date(todayStr()); weekEnd.setDate(weekEnd.getDate() + 7);
+    const we = weekEnd.toISOString().slice(0, 10);
+    const jobs = d.jobs.filter((j) => j.status !== "done" && j.dueDate && j.dueDate <= we);
+    const invs = d.invoices.filter((i) => bal(i) > 0 && i.dueDate && i.dueDate <= we);
+    const fups = d.followups.filter((f) => f.status !== "done" && f.dueDate && f.dueDate <= we);
+    if (!jobs.length && !invs.length && !fups.length) return { text: "Nothing on the calendar for this week. Time to build pipeline." };
+    const items: Array<{ title: string; sub?: string; right?: string }> = [
+      ...jobs.map((j) => ({ title: j.title, sub: "job due " + j.dueDate, right: cName(d, j.customerId) })),
+      ...invs.map((i) => ({ title: `INV #${i.invoiceNumber || "—"}`, sub: "due " + i.dueDate, right: fmt$(bal(i)) })),
+      ...fups.slice(0, 4).map((f) => ({ title: cName(d, f.customerId), sub: f.message.slice(0, 50), right: "fup " + (f.dueDate || "—") })),
+    ];
+    return { text: `This week: ${jobs.length} job${jobs.length !== 1 ? "s" : ""} due, ${invs.length} invoice${invs.length !== 1 ? "s" : ""} due, ${fups.length} follow-up${fups.length !== 1 ? "s" : ""} due.`, items: items.slice(0, 10), goto: "briefing" };
+  }
+
+  if (/pipeline( total| value)?|total pipeline|how much.*(pipeline|in leads)/.test(q)) {
+    const open = d.leads.filter((l) => !["won", "lost"].includes(l.status));
+    if (!open.length) return { text: "No open leads in the pipeline. That gap costs you — go find new work.", goto: "leads" };
+    const total = open.reduce((s, l) => s + (Number(l.estimatedValue) || 0), 0);
+    const byStage: Record<string, number> = {};
+    open.forEach((l) => { byStage[l.status] = (byStage[l.status] || 0) + 1; });
+    return {
+      text: `Pipeline: ${fmt$(total)} across ${open.length} open lead${open.length !== 1 ? "s" : ""}. ${Object.entries(byStage).map(([k, v]) => `${v} ${k}`).join(", ")}.`,
+      items: open.sort((a, b) => (Number(b.estimatedValue) || 0) - (Number(a.estimatedValue) || 0)).slice(0, 8).map((l) => ({ title: l.name, sub: [l.serviceNeeded, l.status].filter(Boolean).join(" · "), right: fmt$(l.estimatedValue) })),
+      goto: "leads",
+    };
+  }
+
+  if (/messages?|texts?|sms|inbox messages?/.test(q)) {
+    const msgs = d.messages || [];
+    if (!msgs.length) return { text: "No messages synced yet. SMS will appear here when Twilio is connected; emails appear after an inbox scan.", goto: "messages" };
+    const unread = msgs.filter((m: BobMessage) => !m.isRead);
+    const sms = msgs.filter((m: BobMessage) => m.source === "sms");
+    const email = msgs.filter((m: BobMessage) => m.source === "email");
+    return {
+      text: `${msgs.length} messages (${unread.length} unread) — ${sms.length} SMS, ${email.length} email.`,
+      items: msgs.slice(0, 8).map((m: BobMessage) => ({
+        title: m.subject || m.from || "Message",
+        sub: (m.summary || m.body || "").slice(0, 80),
+        right: m.source.toUpperCase() + (m.isRead ? "" : " •"),
+      })),
+      goto: "messages",
+    };
+  }
+
+  if (/unread/.test(q)) {
+    const unread = (d.messages || []).filter((m: BobMessage) => !m.isRead);
+    if (!unread.length) return { text: "No unread messages. All caught up.", goto: "messages" };
+    return {
+      text: `${unread.length} unread message${unread.length !== 1 ? "s" : ""}:`,
+      items: unread.slice(0, 8).map((m: BobMessage) => ({ title: m.subject || m.from, sub: (m.summary || m.body || "").slice(0, 80), right: m.source.toUpperCase() })),
+      goto: "messages",
+    };
   }
 
   const hit = findCustomer(d, q);

@@ -7,6 +7,7 @@ import {
   BellRing, Brain, Send, Building2, Plus, Check, X, Trash2, Pencil,
   AlertTriangle, Copy, Sparkles, Database, ChevronRight, Compass,
   Upload, Link2, Mail, RefreshCw, Calendar, Mic, MicOff, Volume2, VolumeX, Menu,
+  MessageSquare, Settings, Search, TrendingUp, Zap, Phone, LayoutGrid, List, Bot,
 } from "lucide-react";
 
 const NeuralSphere = dynamic(() => import("./NeuralSphere"), { ssr: false });
@@ -15,10 +16,10 @@ import { signOut } from "next-auth/react";
 import {
   fmt$, bal, cName, invStatus, buildBriefing, buildInsights, buildHealth,
   buildTimeline, readiness, snapshot, matchCustomer, lastTouch, daysSince,
-  custRisk, relatedMemories, todayStr,
+  custRisk, relatedMemories, todayStr, buildToday, buildRevenue, searchAll,
 } from "@/lib/engine";
 import type {
-  BobData, BobCustomer, BobInvoice, BobApproval, InboxSignal, CalendarEvent,
+  BobData, BobCustomer, BobInvoice, BobApproval, BobMessage, InboxSignal, CalendarEvent,
 } from "@/lib/types";
 import { composeFollowUp, composeCollection, composeEstimateChase } from "@/lib/composers";
 
@@ -37,9 +38,9 @@ interface SpeechRecogInstance {
 }
 
 type View =
-  | "briefing" | "command" | "customers" | "dossier" | "jobs" | "invoices"
+  | "briefing" | "command" | "chat" | "customers" | "dossier" | "jobs" | "invoices"
   | "leads" | "followups" | "specialists" | "memories" | "approvals"
-  | "strategy" | "data" | "inbox";
+  | "strategy" | "data" | "inbox" | "messages" | "admin";
 
 interface FeedEntry {
   id: string;
@@ -55,7 +56,7 @@ type AnyRecord = Record<string, unknown>;
 
 const EMPTY: BobData = {
   customers: [], jobs: [], invoices: [], leads: [],
-  followups: [], memories: [], approvals: [], specialists: [],
+  followups: [], memories: [], approvals: [], specialists: [], messages: [],
 };
 
 const LABELS: Record<string, string> = {
@@ -308,11 +309,11 @@ function VoiceBar({ active }: { active: boolean }) {
 
 const SUGGESTIONS = [
   "who owes me money", "what needs attention today", "show overdue invoices",
-  "show blocked jobs", "which leads are worth the most", "draft follow-up for",
-  "draft collection message for", "show customers with overdue invoices",
-  "add customer", "add job", "add invoice", "add lead", "add follow-up",
-  "how is business", "what should I prioritize", "show active jobs",
-  "show pipeline value", "show all specialists", "show pending approvals",
+  "show blocked jobs", "which leads are worth the most", "draft a follow-up for",
+  "what does Grammy owe me", "start a new customer", "add a job for",
+  "show customers with overdue invoices", "how is business",
+  "what should I prioritize", "show active jobs", "show pipeline value",
+  "show all specialists", "show pending approvals",
 ];
 
 function CommandSuggestions({ input, history, onSelect }: { input: string; history: string[]; onSelect: (s: string) => void }) {
@@ -329,6 +330,375 @@ function CommandSuggestions({ input, history, onSelect }: { input: string; histo
           {history.includes(s) ? "↑ " : "→ "}{s}
         </button>
       ))}
+    </div>
+  );
+}
+
+// ─── global search ───────────────────────────────────────────────────────────
+
+function GlobalSearch({ data, onNavigate, onDossier, onClose }: {
+  data: BobData;
+  onNavigate: (v: View) => void;
+  onDossier: (id: string) => void;
+  onClose: () => void;
+}) {
+  const [q, setQ] = useState("");
+  const [sel, setSel] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => { inputRef.current?.focus(); }, []);
+
+  const results = searchAll(data, q);
+  const flat: Array<{ label: string; sub: string; right: string; go: () => void }> = [
+    ...results.customers.map((c) => ({ label: c.name, sub: [c.phone, c.email, c.address].filter(Boolean).slice(0, 1).join(""), right: "Customer", go: () => { onDossier(c.id); onClose(); } })),
+    ...results.jobs.map((j) => ({ label: j.title, sub: cName(data, j.customerId) + " · " + j.status, right: fmt$(j.amount), go: () => { onNavigate("jobs"); onClose(); } })),
+    ...results.invoices.map((i) => ({ label: `#${i.invoiceNumber || "—"} · ${cName(data, i.customerId)}`, sub: "due " + (i.dueDate || "—"), right: fmt$(bal(i)) + " open", go: () => { onNavigate("invoices"); onClose(); } })),
+    ...results.leads.map((l) => ({ label: l.name, sub: l.serviceNeeded || "", right: fmt$(l.estimatedValue), go: () => { onNavigate("leads"); onClose(); } })),
+    ...results.memories.map((m) => ({ label: m.title, sub: m.content.slice(0, 70), right: "Memory", go: () => { onNavigate("memories"); onClose(); } })),
+  ];
+  const idx = Math.max(0, Math.min(sel, flat.length - 1));
+
+  return (
+    <div className="search-overlay" onClick={onClose}>
+      <div className="search-box" onClick={(e) => e.stopPropagation()}>
+        <div className="search-input-row">
+          <Search size={16} className="search-icon" />
+          <input
+            ref={inputRef}
+            className="search-input mono"
+            placeholder="Search customers, jobs, invoices, leads, memory…"
+            value={q}
+            onChange={(e) => { setQ(e.target.value); setSel(0); }}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown") { e.preventDefault(); setSel((s) => Math.min(s + 1, flat.length - 1)); }
+              else if (e.key === "ArrowUp") { e.preventDefault(); setSel((s) => Math.max(s - 1, 0)); }
+              else if (e.key === "Enter" && flat[idx]) { flat[idx].go(); }
+              else if (e.key === "Escape") onClose();
+            }}
+          />
+          <kbd className="search-esc" onClick={onClose}>ESC</kbd>
+        </div>
+        {q.length >= 2 && (
+          <div className="search-results">
+            {flat.length === 0 ? (
+              <div className="search-empty mono">No results for &ldquo;{q}&rdquo;</div>
+            ) : (
+              flat.map((r, i) => (
+                <button key={i} className={`search-result${i === idx ? " search-result-sel" : ""}`} onMouseEnter={() => setSel(i)} onClick={r.go}>
+                  <div className="search-result-main">
+                    <span className="search-result-label">{r.label}</span>
+                    {r.sub && <span className="search-result-sub">{r.sub}</span>}
+                  </div>
+                  <div className="search-result-side">
+                    {r.right && <span className="mono search-result-right">{r.right}</span>}
+                    <span className="search-result-type">{r.right === "Customer" || r.right === "Memory" ? r.right : r.right.includes("open") ? "Invoice" : r.right.includes("pipeline") ? "Lead" : "Job"}</span>
+                  </div>
+                </button>
+              ))
+            )}
+          </div>
+        )}
+        {!q && (
+          <div className="search-hints">
+            <div className="search-hint-row"><kbd>↑↓</kbd> navigate</div>
+            <div className="search-hint-row"><kbd>↵</kbd> open</div>
+            <div className="search-hint-row"><kbd>Esc</kbd> close</div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ─── today panel ─────────────────────────────────────────────────────────────
+
+function TodayPanel({ data, go, run }: { data: BobData; go: (v: View) => void; run: (t: string) => void }) {
+  const t = buildToday(data);
+  const total = t.activeJobs.length + t.fupsDueToday.length + t.leadsDueToday.length + t.invDueToday.length + t.overdue.length;
+  if (total === 0) return null;
+
+  return (
+    <div className="today-strip">
+      <div className="today-label mono"><Zap size={11} /> TODAY</div>
+      <div className="today-chips">
+        {t.activeJobs.length > 0 && (
+          <button className="today-chip today-chip-cyan" onClick={() => go("jobs")}>
+            <Hammer size={12} /> {t.activeJobs.length} active job{t.activeJobs.length !== 1 ? "s" : ""}
+          </button>
+        )}
+        {(t.fupsDueToday.length + t.leadsDueToday.length) > 0 && (
+          <button className="today-chip today-chip-gold" onClick={() => run("who to call today")}>
+            <Phone size={12} /> {t.fupsDueToday.length + t.leadsDueToday.length} call{t.fupsDueToday.length + t.leadsDueToday.length !== 1 ? "s" : ""} due
+          </button>
+        )}
+        {t.overdue.length > 0 && (
+          <button className="today-chip today-chip-red" onClick={() => run("show overdue invoices")}>
+            <AlertTriangle size={12} /> {t.overdue.length} overdue
+          </button>
+        )}
+        {t.invDueToday.length > 0 && (
+          <button className="today-chip today-chip-gold" onClick={() => go("invoices")}>
+            <FileText size={12} /> {t.invDueToday.length} inv due today
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ─── revenue panel ────────────────────────────────────────────────────────────
+
+function RevenuePanel({ data, go }: { data: BobData; go: (v: View) => void }) {
+  const r = buildRevenue(data);
+  const total = r.collected + r.openAR;
+  const collectedPct = total > 0 ? Math.round((r.collected / total) * 100) : 0;
+  const cv = useCountUp(r.collected);
+  const av = useCountUp(r.openAR);
+  const pv = useCountUp(r.pipeline);
+
+  return (
+    <div className="rev-panel">
+      <div className="rev-head">
+        <TrendingUp size={14} />
+        <span>Revenue this month</span>
+        <button className="chip chip-sm" onClick={() => go("invoices")}>View invoices</button>
+      </div>
+      <div className="rev-meters">
+        <div className="rev-metric">
+          <div className="rev-num gold">{fmt$(cv)}</div>
+          <div className="rev-label">Collected</div>
+        </div>
+        <div className="rev-metric">
+          <div className="rev-num red">{fmt$(av)}</div>
+          <div className="rev-label">Open AR</div>
+        </div>
+        <div className="rev-metric">
+          <div className="rev-num cyan">{fmt$(pv)}</div>
+          <div className="rev-label">Pipeline</div>
+        </div>
+      </div>
+      {total > 0 && (
+        <div className="rev-bar-wrap">
+          <div className="rev-bar-track">
+            <div className="rev-bar-fill" style={{ width: collectedPct + "%" }} title={`${collectedPct}% collected`} />
+          </div>
+          <span className="mono rev-bar-pct">{collectedPct}% collected</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── jobs board (kanban) ──────────────────────────────────────────────────────
+
+const BOARD_COLS = [
+  { id: "scheduled", label: "Scheduled", tone: "cyan" },
+  { id: "active",    label: "Active",    tone: "green" },
+  { id: "on hold",   label: "On Hold",   tone: "gold" },
+  { id: "done",      label: "Done",      tone: "dim" },
+];
+
+function JobsBoard({ data, onEdit, onDelete }: { data: BobData; onEdit: (r: AnyRecord) => void; onDelete: (r: AnyRecord) => void }) {
+  return (
+    <div className="board">
+      {BOARD_COLS.map((col) => {
+        const jobs = data.jobs.filter((j) => j.status === col.id);
+        const val = jobs.reduce((s, j) => s + (Number(j.amount) || 0), 0);
+        return (
+          <div key={col.id} className={`board-col board-col-${col.tone}`}>
+            <div className="board-col-head">
+              <span className={`pill pill-${col.tone}`}>{col.label}</span>
+              <span className="board-col-count mono">{jobs.length}</span>
+              {val > 0 && <span className="board-col-val mono">{fmt$(val)}</span>}
+            </div>
+            <div className="board-cards">
+              {jobs.length === 0 && <div className="board-empty">No jobs</div>}
+              {jobs.map((j) => (
+                <div key={j.id} className="board-card" onClick={() => onEdit(j as unknown as AnyRecord)}>
+                  <div className="board-card-title">{j.title}</div>
+                  <div className="board-card-sub">{cName(data, j.customerId)}</div>
+                  {j.amount && <div className="board-card-amt mono">{fmt$(j.amount)}</div>}
+                  {(j.blockers || "").trim() && <div className="board-card-warn"><AlertTriangle size={10} /> {j.blockers}</div>}
+                  {j.nextAction && <div className="board-card-action">{j.nextAction}</div>}
+                  <button className="board-card-del icon-btn" onClick={(e) => { e.stopPropagation(); onDelete(j as unknown as AnyRecord); }}><Trash2 size={11} /></button>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// ─── keyboard shortcut help ───────────────────────────────────────────────────
+
+function ShortcutHelp({ onClose }: { onClose: () => void }) {
+  const shortcuts = [
+    ["/", "Focus command bar"],
+    ["Cmd+K / Ctrl+K", "Global search"],
+    ["?", "Show shortcuts"],
+    ["Esc", "Close overlay / clear input"],
+    ["↑ / ↓", "Command history / search nav"],
+    ["Enter", "Run command / confirm"],
+  ];
+  const cmds = [
+    ["today", "What's on my plate today"],
+    ["show overdue", "Overdue invoices"],
+    ["who to call today", "Ranked call list"],
+    ["revenue", "Month-to-date stats"],
+    ["high priority", "Urgent items ranked"],
+    ["this week", "Week's schedule"],
+    ["pipeline total", "Pipeline value"],
+    ["draft follow-up for [name]", "Queue a draft"],
+    ["remember [fact]", "Store to memory"],
+    ["add job / customer / lead", "Open form"],
+  ];
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="modal" style={{ maxWidth: 520 }} onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head"><span><Zap size={14} style={{ marginRight: 6, verticalAlign: "-2px" }} />Keyboard shortcuts &amp; commands</span><button className="icon-btn" onClick={onClose}><X size={16} /></button></div>
+        <div style={{ padding: "10px 22px 18px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0 20px" }}>
+          <div>
+            <div className="ob-label" style={{ marginBottom: 8 }}>Keyboard</div>
+            {shortcuts.map(([k, d]) => (
+              <div key={k} className="shortcut-row">
+                <kbd className="shortcut-key">{k}</kbd>
+                <span className="row-sub">{d}</span>
+              </div>
+            ))}
+          </div>
+          <div>
+            <div className="ob-label" style={{ marginBottom: 8 }}>Command bar</div>
+            {cmds.map(([k, d]) => (
+              <div key={k} className="shortcut-row">
+                <code className="shortcut-cmd mono">{k}</code>
+                <span className="row-sub">{d}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="modal-foot"><button className="btn btn-gold btn-sm" onClick={onClose}>Got it</button></div>
+      </div>
+    </div>
+  );
+}
+
+// ─── voice picker ────────────────────────────────────────────────────────────
+
+function VoicePicker({ current, onSelect, onClose }: { current: string; onSelect: (uri: string) => void; onClose: () => void }) {
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [preview, setPreview] = useState("");
+
+  useEffect(() => {
+    const load = () => {
+      const all = window.speechSynthesis.getVoices();
+      const en = all.filter((v) => v.lang.startsWith("en")).sort((a, b) => (a.localService ? -1 : 1) - (b.localService ? -1 : 1) || a.name.localeCompare(b.name));
+      setVoices(en.length ? en : all);
+    };
+    load();
+    window.speechSynthesis.onvoiceschanged = load;
+  }, []);
+
+  const tryVoice = (v: SpeechSynthesisVoice) => {
+    window.speechSynthesis.cancel();
+    const utt = new SpeechSynthesisUtterance("BOB online. All systems nominal. Ready for commands.");
+    utt.voice = v;
+    utt.rate = 1.05;
+    setPreview(v.voiceURI);
+    window.speechSynthesis.speak(utt);
+  };
+
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="modal" style={{ maxWidth: 480 }} role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head"><span><Settings size={14} style={{ marginRight: 6, verticalAlign: "-2px" }} />Voice selection</span><button className="icon-btn" onClick={onClose}><X size={16} /></button></div>
+        <div style={{ padding: "6px 22px 14px", maxHeight: 400, overflowY: "auto" }}>
+          <div className="row-sub" style={{ marginBottom: 12 }}>Pick BOB&apos;s voice. Click a voice to preview it, then select.</div>
+          {voices.length === 0 && <div className="row-sub">No voices found — try Chrome or Edge.</div>}
+          {voices.map((v) => (
+            <div key={v.voiceURI} className={`voice-opt${current === v.voiceURI ? " voice-opt-on" : ""}${preview === v.voiceURI ? " voice-opt-preview" : ""}`}>
+              <div className="voice-opt-info" onClick={() => tryVoice(v)}>
+                <span className="voice-opt-name">{v.name}</span>
+                <span className="voice-opt-meta mono">{v.lang}{v.localService ? " · local" : " · cloud"}</span>
+              </div>
+              <button className="btn btn-gold btn-sm" style={{ flexShrink: 0 }} onClick={() => { onSelect(v.voiceURI); onClose(); }}>{current === v.voiceURI ? "✓ Selected" : "Select"}</button>
+            </div>
+          ))}
+        </div>
+        <div className="modal-foot">
+          <button className="btn btn-sm" onClick={() => { onSelect(""); onClose(); }}>Reset to default</button>
+          <button className="btn btn-gold btn-sm" onClick={onClose}>Done</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── messages view ────────────────────────────────────────────────────────────
+
+const MSG_CAT_TONE: Record<string, string> = { lead: "cyan", cash_signal: "gold", customer_thread: "green", sms: "gold", email: "dim" };
+
+function MessagesView({ messages, data, onMarkRead }: { messages: BobMessage[]; data: BobData; onMarkRead: (ids: string[]) => Promise<void> }) {
+  const [filter, setFilter] = useState<"all" | "sms" | "email">("all");
+  const [markingAll, setMarkingAll] = useState(false);
+
+  const shown = messages.filter((m) => filter === "all" ? true : m.source === filter);
+  const unread = messages.filter((m) => !m.isRead).length;
+  const smsCount = messages.filter((m) => m.source === "sms").length;
+  const emailCount = messages.filter((m) => m.source === "email").length;
+
+  const markAll = async () => {
+    setMarkingAll(true);
+    await onMarkRead([]);
+    setMarkingAll(false);
+  };
+
+  return (
+    <div>
+      <div className="view-head">
+        <h2 className="display">Messages{unread > 0 ? <span className="badge mono" style={{ marginLeft: 10 }}>{unread} unread</span> : null}</h2>
+        {unread > 0 && <button className="btn btn-sm" disabled={markingAll} onClick={markAll}>{markingAll ? "Marking…" : "Mark all read"}</button>}
+      </div>
+      <div className="honesty">
+        SMS messages arrive via Twilio webhook. Email signals come from Gmail inbox scans.
+        BOB <b>never sends messages automatically</b> — everything goes through the outbox.
+      </div>
+      <div className="msg-filter-bar">
+        {(["all", "sms", "email"] as const).map((f) => (
+          <button key={f} className={`chip${filter === f ? " chip-gold" : ""}`} onClick={() => setFilter(f)}>
+            {f === "all" ? `All (${messages.length})` : f === "sms" ? `SMS (${smsCount})` : `Email (${emailCount})`}
+          </button>
+        ))}
+      </div>
+      {shown.length === 0 ? (
+        <div className="empty">
+          <MessageSquare size={22} strokeWidth={1.5} />
+          <div className="empty-t">No {filter === "all" ? "" : filter + " "}messages yet</div>
+          <div className="empty-s">{filter === "sms" ? "Configure your Twilio webhook to start receiving SMS." : filter === "email" ? "Run an inbox scan to pull in email signals." : "SMS arrives via Twilio. Email signals appear after inbox scans."}</div>
+        </div>
+      ) : (
+        <div className="rows">
+          {shown.map((m) => {
+            const cust = m.customerId ? data.customers.find((c) => c.id === m.customerId) : null;
+            return (
+              <div key={m.id} className={`row msg-row${!m.isRead ? " msg-unread" : ""}`} onClick={() => !m.isRead && onMarkRead([m.id])}>
+                <div className="row-main">
+                  <div className="row-title">
+                    {!m.isRead && <span className="msg-dot" />}
+                    {m.subject || m.from || "Message"}
+                    {m.category && m.category !== "sms" && <Pill tone={MSG_CAT_TONE[m.category] || "dim"}>{m.category.replace("_", " ")}</Pill>}
+                  </div>
+                  <div className="row-sub">{m.from}{cust ? ` · ${cust.name}` : ""} · {new Date(m.receivedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</div>
+                  {(m.summary || m.body) && <div className="row-sub" style={{ marginTop: 2 }}>{(m.summary || m.body).slice(0, 120)}</div>}
+                </div>
+                <div className="row-side">
+                  <Pill tone={m.source === "sms" ? "gold" : "dim"}>{m.source.toUpperCase()}</Pill>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -1133,188 +1503,999 @@ function InboxView({ signals, status, scanned, onScan, onDraft }: {
   );
 }
 
-// ─── briefing view ────────────────────────────────────────────────────────────
+// ─── chat view ────────────────────────────────────────────────────────────────
 
-function Briefing({ data, go, run, inboxSignals, calendarEvents, rippleTick, precomputed }: { data: BobData; go: (v: View) => void; run: (text: string) => void; inboxSignals?: InboxSignal[] | null; calendarEvents?: CalendarEvent[] | null; rippleTick?: boolean; precomputed?: ReturnType<typeof buildBriefing> }) {
-  const b = useMemo(() => precomputed ?? buildBriefing(data), [precomputed, data]);
-  const insights = useMemo(() => buildInsights(data), [data]);
-  const healthFlagCount = useMemo(() => buildHealth(data).length, [data]);
-  const hour = new Date().getHours();
-  const greet = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
-  const totalRecords = Object.values(data).reduce((s, a) => s + (a as unknown[]).length, 0);
+interface ChatMsg { role: "user" | "assistant"; content: string }
 
-  if (totalRecords === 0) return (
-    <div>
-      <h1 className="display brief-greet">{greet}, Lenny.</h1>
-      <p className="brief-sub">BOB's engine is live and connected to your database. Use the sidebar to add records, or import a CSV from Housecall Pro in Data Intake.</p>
-      <div className="btn-row">
-        <button className="btn btn-gold" onClick={() => go("customers")}><Plus size={14} /> Add first customer</button>
-        <button className="btn" onClick={() => go("data")}><Database size={14} /> Import CSV</button>
+function ChatView() {
+  const [history, setHistory] = useState<ChatMsg[]>([]);
+  const [input, setInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const muteRef = useRef(false);
+  useEffect(() => { muteRef.current = muted; }, [muted]);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [history, busy]);
+
+  const speak = useCallback((text: string) => {
+    if (muteRef.current || typeof window === "undefined" || !window.speechSynthesis) return;
+    window.speechSynthesis.cancel();
+    const utt = new SpeechSynthesisUtterance(text);
+    const loadAndSpeak = () => {
+      const voices = window.speechSynthesis.getVoices();
+      const preferred = [
+        "Google UK English Male",
+        "Microsoft David Desktop - English (United States)",
+        "Microsoft Mark Desktop",
+        "Daniel",
+        "Alex",
+      ];
+      for (const name of preferred) {
+        const v = voices.find((vx) => vx.name === name);
+        if (v) { utt.voice = v; break; }
+      }
+      if (!utt.voice) {
+        const fb = voices.find((v) => v.lang.startsWith("en") && v.name.toLowerCase().includes("male"))
+          || voices.find((v) => v.lang.startsWith("en"));
+        if (fb) utt.voice = fb;
+      }
+      utt.rate = 0.92;
+      utt.pitch = 0.75;
+      utt.volume = 1;
+      window.speechSynthesis.speak(utt);
+    };
+    if (window.speechSynthesis.getVoices().length) {
+      loadAndSpeak();
+    } else {
+      window.speechSynthesis.addEventListener("voiceschanged", loadAndSpeak, { once: true });
+    }
+  }, []);
+
+  const send = useCallback(async (text?: string) => {
+    const msg = (text ?? input).trim();
+    if (!msg || busy) return;
+    setInput("");
+    const next: ChatMsg[] = [...history, { role: "user", content: msg }];
+    setHistory(next);
+    setBusy(true);
+    try {
+      const res = await apiFetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: msg, history }),
+      });
+      const reply = res.text ?? "No response.";
+      setHistory([...next, { role: "assistant", content: reply }]);
+      speak(reply);
+    } catch {
+      setHistory([...next, { role: "assistant", content: "Connection error — check ANTHROPIC_API_KEY is configured in Vercel." }]);
+    } finally {
+      setBusy(false);
+      setTimeout(() => inputRef.current?.focus(), 50);
+    }
+  }, [input, history, busy, speak]);
+
+  const toggleListen = useCallback(() => {
+    if (isListening) { setIsListening(false); return; }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const SR = typeof window !== "undefined" && ((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
+    if (!SR) return;
+    if (typeof window !== "undefined" && window.speechSynthesis) window.speechSynthesis.cancel();
+    const rec = new SR();
+    rec.lang = "en-US";
+    rec.continuous = false;
+    rec.interimResults = false;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    rec.onresult = (e: any) => {
+      const t: string = e.results[0][0].transcript;
+      setInput(t);
+      setTimeout(() => send(t), 80);
+    };
+    rec.onerror = () => setIsListening(false);
+    rec.onend = () => setIsListening(false);
+    rec.start();
+    setIsListening(true);
+  }, [isListening, send]);
+
+  const starters = [
+    "What needs attention today?",
+    "Who owes me money?",
+    "What jobs are active?",
+    "Draft a follow-up for my top open AR",
+    "Which leads should I close this week?",
+    "Give me a full business status summary",
+  ];
+
+  return (
+    <div className="chat-view">
+      <div className="chat-head">
+        <Bot size={16} />
+        <span>BOB AI — Conversational Brain</span>
+        <span className="chat-context-note mono">live data · claude-sonnet-4-6</span>
+        <span className={`chat-status mono${busy ? " chat-busy" : ""}`}>{busy ? "thinking…" : "ready"}</span>
+        <button
+          className={`chat-voice-btn${muted ? " muted" : ""}`}
+          onClick={() => { setMuted((m) => !m); if (!muted && typeof window !== "undefined" && window.speechSynthesis) window.speechSynthesis.cancel(); }}
+          title={muted ? "Voice muted — click to unmute" : "Voice on — click to mute"}
+        >
+          {muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+        </button>
+        <button
+          className={`chat-mic-btn${isListening ? " active" : ""}`}
+          onClick={toggleListen}
+          title={isListening ? "Listening… click to stop" : "Speak to BOB"}
+        >
+          {isListening ? <MicOff size={14} /> : <Mic size={14} />}
+        </button>
+      </div>
+
+      <div className="chat-messages">
+        {history.length === 0 && (
+          <div className="chat-empty">
+            <div className="chat-empty-logo mono">B·O·B</div>
+            <p>I have full access to your live business data — customers, jobs, invoices, AR, leads, follow-ups, and memories. Type or speak to BOB.</p>
+            <div className="chat-starters">
+              {starters.map((s) => (
+                <button key={s} className="chat-starter-btn" onClick={() => send(s)}>{s}</button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {history.map((msg, i) => (
+          <div key={i} className={`bubble ${msg.role === "user" ? "bubble-user" : "bubble-bob"}`}>
+            {msg.role === "assistant" && <div className="bubble-avatar mono">B</div>}
+            <div className="bubble-body">{msg.content}</div>
+          </div>
+        ))}
+
+        {busy && (
+          <div className="bubble bubble-bob">
+            <div className="bubble-avatar mono">B</div>
+            <div className="bubble-thinking"><span /><span /><span /></div>
+          </div>
+        )}
+        <div ref={bottomRef} />
+      </div>
+
+      <div className="chat-input-row">
+        <input
+          ref={inputRef}
+          className="chat-input mono"
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
+          placeholder={isListening ? "Listening… speak now" : "Ask BOB anything — or click the mic to speak…"}
+          disabled={busy || isListening}
+          autoFocus
+        />
+        <button className="btn btn-gold" onClick={() => send()} disabled={busy || !input.trim() || isListening}>Send</button>
+        {history.length > 0 && (
+          <button className="btn" onClick={() => { setHistory([]); if (typeof window !== "undefined" && window.speechSynthesis) window.speechSynthesis.cancel(); }} title="Clear conversation">Clear</button>
+        )}
       </div>
     </div>
   );
+}
 
-  const Section = ({ icon, title, tone, children, onClick }: { icon: React.ReactNode; title: string; tone?: string; children: React.ReactNode; onClick?: () => void }) => (
-    <div className={`bsec bsec-${tone || "dim"}`} onClick={onClick} style={onClick ? { cursor: "pointer" } : {}}>
-      <div className="bsec-head">{icon}<span>{title}</span>{onClick && <ChevronRight size={14} className="bsec-go" />}</div>
-      {children}
+// ─── briefing view ────────────────────────────────────────────────────────────
+
+function BobBackground() {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    let af: number, t = 0;
+    const resize = () => { canvas.width = window.innerWidth; canvas.height = window.innerHeight; };
+    resize();
+    window.addEventListener("resize", resize);
+    const sd = (i: number, s: number) => { const v = Math.sin(i * 127.1 + s * 311.7) * 43758.5453; return v - Math.floor(v); };
+
+    // 250 stars — multi-color: gold, cyan, magenta, white, green
+    const starColors = [
+      [255,185,51],[62,197,240],[255,0,204],[255,255,255],[0,255,136],[200,100,255],[255,100,100],
+    ];
+    const stars = Array.from({ length: 250 }, (_, i) => ({
+      x: sd(i,0)*window.innerWidth, y: sd(i,1)*window.innerHeight,
+      size: 0.5+sd(i,2)*2.5, vx:(sd(i,3)-0.5)*0.10, vy:(sd(i,4)-0.5)*0.10,
+      phase: sd(i,5)*Math.PI*2, twSpeed:0.012+sd(i,6)*0.035, baseOp:0.4+sd(i,7)*0.6,
+      bright: sd(i,9)>0.82,
+      c: starColors[Math.floor(sd(i,8)*starColors.length)],
+    }));
+
+    // 8 aurora blobs — full chromatic spectrum
+    const auroras = [
+      {cx:0.18,cy:0.22,ph:0.0,sp:0.20,c:[19,53,95],  i:0.28},
+      {cx:0.82,cy:0.18,ph:1.8,sp:0.16,c:[139,0,255], i:0.20},
+      {cx:0.50,cy:0.82,ph:3.2,sp:0.13,c:[0,200,100], i:0.16},
+      {cx:0.10,cy:0.65,ph:0.9,sp:0.24,c:[255,0,170], i:0.14},
+      {cx:0.90,cy:0.60,ph:2.4,sp:0.18,c:[62,197,240],i:0.20},
+      {cx:0.50,cy:0.38,ph:4.6,sp:0.28,c:[19,40,80],  i:0.30},
+      {cx:0.25,cy:0.50,ph:2.1,sp:0.10,c:[100,0,200], i:0.18},
+      {cx:0.75,cy:0.45,ph:3.8,sp:0.11,c:[0,100,255], i:0.16},
+    ];
+
+    // Shooting stars — 10 streak particles
+    const shooters = Array.from({ length: 10 }, (_, i) => ({
+      x: -200, y: 0, vx: 0, vy: 0, len: 0, op: 0,
+      delay: Math.floor(sd(i+50,7)*200),
+    }));
+
+    const draw = () => {
+      const w = canvas.width, h = canvas.height;
+      ctx.clearRect(0,0,w,h);
+
+      // Deep space base
+      const base = ctx.createLinearGradient(0,0,0,h);
+      base.addColorStop(0,"#000310");
+      base.addColorStop(0.5,"#000820");
+      base.addColorStop(1,"#000510");
+      ctx.fillStyle=base; ctx.fillRect(0,0,w,h);
+
+      // Aurora blobs — wide, vivid, overlapping
+      auroras.forEach((a) => {
+        const ax=a.cx*w+Math.sin(t*a.sp+a.ph)*w*0.07, ay=a.cy*h+Math.cos(t*a.sp*0.7+a.ph)*h*0.07;
+        const rr=(0.40+Math.sin(t*a.sp*0.5+a.ph)*0.07)*Math.min(w,h);
+        const g=ctx.createRadialGradient(ax,ay,0,ax,ay,rr);
+        g.addColorStop(0,`rgba(${a.c[0]},${a.c[1]},${a.c[2]},${a.i})`);
+        g.addColorStop(0.35,`rgba(${a.c[0]},${a.c[1]},${a.c[2]},${a.i*0.35})`);
+        g.addColorStop(0.75,`rgba(${a.c[0]},${a.c[1]},${a.c[2]},${a.i*0.08})`);
+        g.addColorStop(1,"transparent");
+        ctx.beginPath(); ctx.ellipse(ax,ay,rr*1.5,rr*0.70,t*0.018+a.ph,0,Math.PI*2);
+        ctx.fillStyle=g; ctx.fill();
+      });
+
+      // Perspective grid — vivid, multi-shade
+      const vpx=w*0.5, vpy=h*0.42, rows=16, cols=18;
+      const off=(t*30)%((h-vpy)/rows);
+      ctx.save();
+      for(let c2=0;c2<=cols;c2++){
+        const bx=((c2/cols)-0.5)*w*2.6+vpx;
+        const hue = c2/cols; // shift color across columns
+        const r2=Math.round(hue*62+(1-hue)*62);
+        const g2=Math.round(hue*100+(1-hue)*197);
+        const b2=Math.round(hue*200+(1-hue)*240);
+        ctx.globalAlpha=0.30; ctx.strokeStyle=`rgba(${r2},${g2},${b2},0.85)`; ctx.lineWidth=0.55;
+        ctx.beginPath(); ctx.moveTo(vpx,vpy); ctx.lineTo(bx,h); ctx.stroke();
+      }
+      for(let r3=0;r3<=rows;r3++){
+        const fy=vpy+((r3/rows)*(h-vpy))+off-(h-vpy)/rows;
+        if(fy<vpy||fy>h) continue;
+        const pg=(fy-vpy)/(h-vpy);
+        ctx.globalAlpha=pg*0.40;
+        ctx.strokeStyle="rgba(62,197,240,0.9)"; ctx.lineWidth=0.55;
+        ctx.beginPath(); ctx.moveTo(vpx+(0-vpx)*pg-(w*1.3)*pg,fy); ctx.lineTo(vpx+(w-vpx)*pg+(w*1.3)*pg,fy); ctx.stroke();
+      }
+      ctx.restore();
+
+      t+=0.016;
+
+      // Shooting stars
+      shooters.forEach((s, i) => {
+        s.delay--;
+        if (s.delay<=0 && s.op<=0) {
+          const seed=Math.floor(t*0.4+i*19);
+          s.x=-100; s.y=(sd(seed,1)*0.85+0.08)*h;
+          s.vx=5+sd(seed,2)*7; s.vy=(sd(seed,3)-0.5)*2.5;
+          s.len=60+sd(seed,4)*120; s.op=1;
+          s.delay=80+Math.floor(sd(seed,5)*350);
+        }
+        if (s.op>0) {
+          s.x+=s.vx; s.y+=s.vy; s.op-=0.022;
+          if(s.x>w+100) s.op=0;
+          const tailX=s.x-s.vx*(s.len/Math.max(s.vx,1));
+          const tailY=s.y-s.vy*(s.len/Math.max(s.vx,1));
+          const grad=ctx.createLinearGradient(tailX,tailY,s.x,s.y);
+          grad.addColorStop(0,"transparent");
+          grad.addColorStop(0.6,`rgba(200,240,255,${Math.max(0,s.op)*0.35})`);
+          grad.addColorStop(1,`rgba(255,255,255,${Math.max(0,s.op)})`);
+          ctx.save(); ctx.strokeStyle=grad; ctx.lineWidth=1.8;
+          ctx.beginPath(); ctx.moveTo(tailX,tailY); ctx.lineTo(s.x,s.y); ctx.stroke();
+          ctx.shadowBlur=6; ctx.shadowColor="rgba(200,230,255,0.8)";
+          ctx.beginPath(); ctx.arc(s.x,s.y,1.5,0,Math.PI*2);
+          ctx.fillStyle=`rgba(255,255,255,${Math.max(0,s.op)})`; ctx.fill(); ctx.shadowBlur=0;
+          ctx.restore();
+        }
+      });
+
+      // Stars — multi-color, bright ones get chromatic aberration halos
+      stars.forEach((s) => {
+        s.phase+=s.twSpeed; s.x+=s.vx; s.y+=s.vy;
+        if(s.x<-2)s.x=w+2; else if(s.x>w+2)s.x=-2;
+        if(s.y<-2)s.y=h+2; else if(s.y>h+2)s.y=-2;
+        const op=s.baseOp*(0.35+0.65*Math.abs(Math.sin(s.phase)));
+        if(s.bright){
+          // Chromatic aberration: R offset right, B offset left
+          ctx.beginPath(); ctx.arc(s.x+1.5,s.y,s.size*0.8,0,Math.PI*2);
+          ctx.fillStyle=`rgba(255,80,80,${op*0.45})`; ctx.fill();
+          ctx.beginPath(); ctx.arc(s.x-1.5,s.y,s.size*0.8,0,Math.PI*2);
+          ctx.fillStyle=`rgba(80,80,255,${op*0.45})`; ctx.fill();
+          // Large glow halo
+          const haloR=s.size*6;
+          const halo=ctx.createRadialGradient(s.x,s.y,0,s.x,s.y,haloR);
+          halo.addColorStop(0,`rgba(${s.c[0]},${s.c[1]},${s.c[2]},${op*0.35})`);
+          halo.addColorStop(1,"transparent");
+          ctx.beginPath(); ctx.arc(s.x,s.y,haloR,0,Math.PI*2);
+          ctx.fillStyle=halo; ctx.fill();
+        }
+        ctx.shadowBlur=s.bright?16:s.size>1.8?7:0;
+        ctx.shadowColor=`rgba(${s.c[0]},${s.c[1]},${s.c[2]},0.9)`;
+        ctx.beginPath(); ctx.arc(s.x,s.y,s.size,0,Math.PI*2);
+        ctx.fillStyle=`rgba(${s.c[0]},${s.c[1]},${s.c[2]},${op})`; ctx.fill();
+      });
+      ctx.shadowBlur=0;
+
+      // Deep multi-color vignette
+      const vig=ctx.createRadialGradient(w/2,h/2,h*0.12,w/2,h/2,h*0.92);
+      vig.addColorStop(0,"transparent"); vig.addColorStop(0.7,"rgba(0,2,10,0.3)"); vig.addColorStop(1,"rgba(0,1,8,0.88)");
+      ctx.fillStyle=vig; ctx.fillRect(0,0,w,h);
+
+      af=requestAnimationFrame(draw);
+    };
+    draw();
+    return () => { cancelAnimationFrame(af); window.removeEventListener("resize",resize); };
+  }, []);
+  return <canvas ref={canvasRef} style={{ position:"fixed",inset:0,width:"100%",height:"100%",zIndex:0,pointerEvents:"none" }} />;
+}
+
+function OrbParticles({ urgentMode }: { urgentMode: boolean }) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const urgRef = useRef(urgentMode);
+  useEffect(() => { urgRef.current = urgentMode; }, [urgentMode]);
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const S = 520; canvas.width = S; canvas.height = S;
+    const cx = S/2, cy = S/2;
+    let af: number, t = 0;
+    let radarAngle = 0;
+
+    // 72 orbital particles: gold, cyan, magenta, white, emerald at 6 radii
+    const COLORS: Array<[number,number,number]> = [
+      [255,185,51],[62,197,240],[255,0,204],[255,255,255],[0,255,136],[200,100,255],
+    ];
+    const particles = Array.from({ length: 72 }, (_, i) => ({
+      r: ([62,86,110,134,158,182] as const)[i%6],
+      angle: (i/72)*Math.PI*2,
+      speed: ([0.013,-0.010,0.016,-0.008,0.012,-0.007] as const)[i%6],
+      size: 2.2+(i%5)*0.7,
+      c: COLORS[i%COLORS.length],
+    }));
+
+    // 6 concentric rings — full color spectrum
+    const rings: Array<{r:number;c:[number,number,number];op:number;sp:number;d:number;lw:number}> = [
+      {r:60,  c:[255,185,51], op:0.90,sp:0.35,  d:5,  lw:2.2},
+      {r:84,  c:[62,197,240], op:0.88,sp:-0.26, d:0,  lw:2.0},
+      {r:108, c:[200,100,255],op:0.75,sp:0.18,  d:9,  lw:1.6},
+      {r:132, c:[0,255,136],  op:0.70,sp:-0.12, d:0,  lw:1.8},
+      {r:156, c:[255,0,204],  op:0.60,sp:0.09,  d:15, lw:1.3},
+      {r:180, c:[255,185,51], op:0.50,sp:-0.06, d:0,  lw:1.1},
+    ];
+
+    const draw = () => {
+      const urg = urgRef.current; const spd = urg ? 3.0 : 1;
+      t += 0.016*spd;
+      ctx.clearRect(0,0,S,S);
+
+      // ── Radar sweep ──────────────────────────────────────────────
+      radarAngle += 0.028*spd;
+      const RADAR_R = 195;
+      const SWEEP_ARC = Math.PI * 0.38;
+      ctx.save(); ctx.translate(cx,cy);
+      // Swept wedge
+      ctx.beginPath(); ctx.moveTo(0,0);
+      ctx.arc(0,0,RADAR_R,radarAngle-SWEEP_ARC,radarAngle);
+      ctx.closePath();
+      const wedge=ctx.createRadialGradient(0,0,0,0,0,RADAR_R);
+      wedge.addColorStop(0,"rgba(0,255,136,0.0)");
+      wedge.addColorStop(0.6,"rgba(0,255,136,0.06)");
+      wedge.addColorStop(1,"rgba(0,255,136,0.14)");
+      ctx.fillStyle=wedge; ctx.fill();
+      // Leading bright line
+      ctx.beginPath(); ctx.moveTo(0,0);
+      ctx.lineTo(Math.cos(radarAngle)*RADAR_R, Math.sin(radarAngle)*RADAR_R);
+      ctx.strokeStyle="rgba(0,255,136,0.95)"; ctx.lineWidth=1.5;
+      ctx.shadowBlur=12; ctx.shadowColor="rgba(0,255,136,1.0)"; ctx.stroke(); ctx.shadowBlur=0;
+      // Radar circle
+      ctx.beginPath(); ctx.arc(0,0,RADAR_R,0,Math.PI*2);
+      ctx.strokeStyle="rgba(0,255,136,0.20)"; ctx.lineWidth=0.8; ctx.stroke();
+      // Range rings
+      [RADAR_R*0.33, RADAR_R*0.66].forEach(rr=>{
+        ctx.beginPath(); ctx.arc(0,0,rr,0,Math.PI*2);
+        ctx.strokeStyle="rgba(0,255,136,0.12)"; ctx.lineWidth=0.5; ctx.stroke();
+      });
+      // Crosshairs
+      ctx.strokeStyle="rgba(0,255,136,0.10)"; ctx.lineWidth=0.4;
+      ctx.beginPath(); ctx.moveTo(-RADAR_R,0); ctx.lineTo(RADAR_R,0); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0,-RADAR_R); ctx.lineTo(0,RADAR_R); ctx.stroke();
+      ctx.restore();
+
+      // ── Plasma core glow ─────────────────────────────────────────
+      const hue = t*0.5; // slowly cycling hue
+      const pr=Math.round(128+127*Math.sin(hue)), pg2=Math.round(128+127*Math.sin(hue+2.094)), pb=Math.round(128+127*Math.sin(hue+4.189));
+      const coreGrad=ctx.createRadialGradient(cx,cy,0,cx,cy,65);
+      coreGrad.addColorStop(0,`rgba(${pr},${pg2},${pb},0.50)`);
+      coreGrad.addColorStop(0.4,`rgba(${pr},${pg2},${pb},0.15)`);
+      coreGrad.addColorStop(0.8,`rgba(${pr},${pg2},${pb},0.04)`);
+      coreGrad.addColorStop(1,"transparent");
+      ctx.beginPath(); ctx.arc(cx,cy,65,0,Math.PI*2);
+      ctx.fillStyle=coreGrad; ctx.fill();
+
+      // ── Electric arcs ────────────────────────────────────────────
+      const arcColors: Array<[number,number,number]> = [[200,100,255],[62,197,240],[255,0,204],[0,255,136]];
+      for(let a2=0;a2<6;a2++){
+        const arcAngle=((a2/6)*Math.PI*2)+t*0.4+Math.sin(t*1.2+a2)*0.3;
+        const arcR=55+Math.abs(Math.sin(t*2.5+a2*1.1))*35;
+        const [ar,ag,ab]=arcColors[a2%arcColors.length];
+        const arcOp=0.4+0.4*Math.abs(Math.sin(t*3+a2));
+        ctx.save(); ctx.translate(cx,cy);
+        ctx.beginPath(); ctx.moveTo(0,0);
+        const steps=6;
+        for(let step=1;step<=steps;step++){
+          const prog=step/steps;
+          const perp=Math.sin(t*7+a2*2.7+step*1.8)*(prog*(1-prog)*28);
+          const nx=Math.cos(arcAngle)*arcR*prog + Math.cos(arcAngle+Math.PI/2)*perp;
+          const ny=Math.sin(arcAngle)*arcR*prog + Math.sin(arcAngle+Math.PI/2)*perp;
+          ctx.lineTo(nx,ny);
+        }
+        ctx.strokeStyle=`rgba(${ar},${ag},${ab},${arcOp})`;
+        ctx.lineWidth=1.2; ctx.shadowBlur=10; ctx.shadowColor=`rgba(${ar},${ag},${ab},0.9)`;
+        ctx.stroke(); ctx.shadowBlur=0; ctx.restore();
+      }
+
+      // ── Concentric rings ─────────────────────────────────────────
+      rings.forEach((ring) => {
+        const op=urg?Math.min(ring.op*1.35,1.0):ring.op;
+        ctx.save(); ctx.translate(cx,cy); ctx.rotate(t*ring.sp);
+        ctx.shadowBlur=urg?26:16; ctx.shadowColor=`rgba(${ring.c[0]},${ring.c[1]},${ring.c[2]},1.0)`;
+        ctx.beginPath(); ctx.arc(0,0,ring.r,0,Math.PI*2);
+        ctx.strokeStyle=`rgba(${ring.c[0]},${ring.c[1]},${ring.c[2]},${op})`;
+        ctx.lineWidth=ring.lw;
+        if(ring.d>0) ctx.setLineDash([ring.d,ring.d*1.4]);
+        ctx.stroke(); ctx.setLineDash([]); ctx.shadowBlur=0; ctx.restore();
+      });
+
+      // ── Orbital particles with chromatic aberration halos ─────────
+      particles.forEach((p) => {
+        p.angle += p.speed*spd;
+        const px=cx+Math.cos(p.angle)*p.r, py=cy+Math.sin(p.angle)*p.r;
+        const pulse=0.45+0.55*Math.abs(Math.sin(t*3.0+p.angle*2.2));
+        const a=(urg?1.0:0.88)*pulse;
+        const [cr,cg,cb]=p.c;
+        // Large diffuse halo
+        const haloR=p.size*4.5;
+        const halo=ctx.createRadialGradient(px,py,0,px,py,haloR);
+        halo.addColorStop(0,`rgba(${cr},${cg},${cb},${a*0.45})`);
+        halo.addColorStop(0.5,`rgba(${cr},${cg},${cb},${a*0.12})`);
+        halo.addColorStop(1,"transparent");
+        ctx.beginPath(); ctx.arc(px,py,haloR,0,Math.PI*2); ctx.fillStyle=halo; ctx.fill();
+        // Chromatic aberration: split into R / G / B offsets
+        const off2=p.size*0.7;
+        ctx.globalAlpha=a*0.5;
+        ctx.beginPath(); ctx.arc(px+off2,py-off2*0.5,p.size*0.7,0,Math.PI*2);
+        ctx.fillStyle=`rgba(255,80,80,1)`; ctx.fill();
+        ctx.beginPath(); ctx.arc(px-off2,py+off2*0.5,p.size*0.7,0,Math.PI*2);
+        ctx.fillStyle=`rgba(80,80,255,1)`; ctx.fill();
+        ctx.globalAlpha=1;
+        // Core dot
+        ctx.shadowBlur=32; ctx.shadowColor=`rgba(${cr},${cg},${cb},0.95)`;
+        ctx.beginPath(); ctx.arc(px,py,p.size,0,Math.PI*2);
+        ctx.fillStyle=`rgba(${Math.min(cr+60,255)},${Math.min(cg+60,255)},${Math.min(cb+60,255)},${a})`;
+        ctx.fill(); ctx.shadowBlur=0;
+      });
+
+      // ── Expanding pulse rings ─────────────────────────────────────
+      for(let pr3=0;pr3<3;pr3++){
+        const pPhase=(t*0.5+pr3*(1/3))*Math.PI*2;
+        const pulseR=40+((pPhase/(Math.PI*2))%1)*180;
+        const pulseOp=0.5*(1-((pPhase/(Math.PI*2))%1));
+        if(pulseOp<0.02) continue;
+        ctx.beginPath(); ctx.arc(cx,cy,pulseR,0,Math.PI*2);
+        ctx.strokeStyle=`rgba(62,197,240,${pulseOp})`; ctx.lineWidth=1.5;
+        ctx.shadowBlur=8; ctx.shadowColor="rgba(62,197,240,0.9)"; ctx.stroke(); ctx.shadowBlur=0;
+      }
+
+      af=requestAnimationFrame(draw);
+    };
+    draw();
+    return () => cancelAnimationFrame(af);
+  }, []);
+  return <canvas ref={canvasRef} style={{ position:"absolute",left:"50%",top:"50%",transform:"translate(-50%,-50%)",pointerEvents:"none",zIndex:3 }} />;
+}
+
+function LeftVisualizer() {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const W=32, H=310;
+    canvas.width=W; canvas.height=H;
+    let af: number, t=0;
+    const speeds=[0.8,1.3,0.6,1.7,0.9,1.1,0.5,1.4,0.75,1.0,0.65,1.25,0.9,1.15];
+    const phases=[0,0.9,1.8,2.7,3.6,4.5,5.4,6.3,7.2,8.1,0.4,5.0,2.3,3.9];
+    // Each bar gets a color across the spectrum: gold → cyan → magenta → green
+    const barColors: Array<[number,number,number]> = [
+      [255,185,51],[255,140,40],[220,80,255],[62,197,240],
+      [0,255,136],[255,0,204],[255,185,51],[62,197,240],
+      [200,100,255],[0,200,100],[255,185,51],[255,0,170],
+      [62,197,240],[255,220,80],
+    ];
+    const draw=()=>{
+      t+=0.052; ctx.clearRect(0,0,W,H);
+      const barH=14, gap=H/speeds.length;
+      speeds.forEach((s,i)=>{
+        const barW=3+(0.5+0.5*Math.sin(t*s+phases[i]))*26;
+        const y=i*gap+3;
+        const [r,g,b]=barColors[i%barColors.length];
+        // Glow pass
+        ctx.shadowBlur=14; ctx.shadowColor=`rgba(${r},${g},${b},0.95)`;
+        ctx.fillStyle=`rgba(${r},${g},${b},0.92)`;
+        ctx.fillRect(3,y,barW,barH);
+        ctx.shadowBlur=0;
+        // Bright white core
+        ctx.fillStyle=`rgba(255,255,255,0.65)`;
+        ctx.fillRect(3,y,Math.min(barW*0.35,10),barH);
+        // Dim trailing segment
+        ctx.fillStyle=`rgba(${r},${g},${b},0.18)`;
+        ctx.fillRect(3+barW,y,W-barW-3,barH);
+      });
+      af=requestAnimationFrame(draw);
+    };
+    draw();
+    return () => cancelAnimationFrame(af);
+  }, []);
+  return <canvas ref={canvasRef} className="brief-left-viz" />;
+}
+
+function RightDataStream() {
+  const [lines, setLines] = useState<Array<{text:string;color:string}>>([]);
+  useEffect(() => {
+    let counter=1;
+    // Wider matrix chars
+    const CHARS="0123456789ABCDEFabcdef!@#$%^*<>[]{}|~?/+=";
+    const rand=(n:number,s:number)=>{
+      const v=Math.abs(Math.sin(n*127.1+s*311.7)*43758.5453); return v-Math.floor(v);
+    };
+    const makeLine=(n:number)=>{
+      const len=3+Math.floor(rand(n,0)*4);
+      let text="";
+      for(let c=0;c<len;c++) text+=CHARS[Math.floor(rand(n+c*7,1)*CHARS.length)];
+      const hue=Math.floor(rand(n,2)*4);
+      const color=hue===0?"#00ff88":hue===1?"#3ec5f0":hue===2?"#ff00cc":"#ffb933";
+      return {text,color};
+    };
+    const update=()=>{ counter++; setLines(Array.from({length:32},(_,i)=>makeLine(counter+i*3))); };
+    update(); const id=setInterval(update,90);
+    return ()=>clearInterval(id);
+  }, []);
+  return (
+    <div className="brief-right-stream mono">
+      {lines.map((l,i)=><div key={i} style={{opacity:Math.max(0.12,0.80-i*0.022),color:l.color,textShadow:`0 0 8px ${l.color}80`}}>{l.text}</div>)}
     </div>
   );
-  const Line = ({ l, r }: { l: string; r: string | number }) => <div className="bline"><span>{l}</span><span className="mono">{r}</span></div>;
+}
 
-  const aging: Record<string, number> = { "Current": 0, "1–30 late": 0, "31–60 late": 0, "60+ late": 0 };
-  data.invoices.forEach((i) => {
-    const v = bal(i); if (v <= 0) return;
-    const t = i.dueDate ? daysSince(i.dueDate) : 0;
-    if (!t || t <= 0) aging["Current"] += v;
-    else if (t <= 30) aging["1–30 late"] += v;
-    else if (t <= 60) aging["31–60 late"] += v;
-    else aging["60+ late"] += v;
+function HudPanel({ corner, label, value, isMoney, icon, onClick, bootPhase, warning, sparkIndex }: {
+  corner:"tl"|"tr"|"bl"|"br"; label:string; value:number; isMoney?:boolean;
+  icon:React.ReactNode; onClick?:()=>void; bootPhase:number; warning?:string; sparkIndex:number;
+}) {
+  const [displayed, setDisplayed] = useState(0);
+  useEffect(() => {
+    if (bootPhase < 4) { setDisplayed(0); return; }
+    let af2: number;
+    const start=performance.now(), dur=1500;
+    const tick=(now:number)=>{
+      const p=Math.min((now-start)/dur,1), ease=1-Math.pow(1-p,3);
+      setDisplayed(Math.round(ease*value));
+      if(p<1) af2=requestAnimationFrame(tick);
+    };
+    af2=requestAnimationFrame(tick);
+    return ()=>cancelAnimationFrame(af2);
+  }, [bootPhase, value]);
+
+  const slide=bootPhase>=4;
+  const delay={tl:0,tr:100,bl:200,br:300}[corner];
+  const from={tl:"translate(-110%,-90%)",tr:"translate(110%,-90%)",bl:"translate(-110%,90%)",br:"translate(110%,90%)"}[corner];
+  const displayStr=isMoney?(displayed>=1000?`$${(displayed/1000).toFixed(1)}k`:`$${displayed}`):String(displayed);
+
+  const sparkPts=Array.from({length:7},(_,i)=>{
+    const base=value>0?value*0.55:0, range=value>0?value*0.65:1;
+    return Math.max(0,base+range*Math.abs(Math.sin(sparkIndex*3.1+i*1.4)));
   });
-  const pipe: Record<string, number> = {};
-  data.leads.filter((l) => !["won", "lost"].includes(l.status)).forEach((l) => { pipe[l.status] = (pipe[l.status] || 0) + (Number(l.estimatedValue) || 0); });
-  const maxA = Math.max(1, ...Object.values(aging));
-  const maxP = Math.max(1, ...Object.values(pipe));
-  const tones = ["green", "gold", "red", "red"];
+  const max=Math.max(...sparkPts,1);
+  const svgH=28,svgW=90;
+  const pts=sparkPts.map((v,i)=>`${(i/6)*svgW},${svgH-(v/max)*svgH}`).join(" ");
+
+  return (
+    <div className={`hud-panel-new hud-panel-${corner}`}
+      style={{opacity:slide?1:0,transform:slide?"translate(0,0)":from,transition:`opacity 0.4s ease ${delay}ms,transform 0.4s ease-out ${delay}ms`}}
+      onClick={onClick}>
+      <div className="hud-pi">{icon}</div>
+      <div className="hud-pv mono">{displayStr}</div>
+      <div className="hud-pl">{label}</div>
+      {warning&&<div className="hud-pw">{warning}</div>}
+      <svg className="hud-spark" viewBox={`0 0 ${svgW} ${svgH}`} preserveAspectRatio="none">
+        <polyline points={pts} fill="none" stroke="rgba(255,185,51,0.55)" strokeWidth="1.5" strokeLinejoin="round"/>
+        <polyline points={`0,${svgH} ${pts} ${svgW},${svgH}`} fill="rgba(255,185,51,0.07)" stroke="none"/>
+      </svg>
+    </div>
+  );
+}
+
+function Briefing({ data, go, run, inboxSignals, calendarEvents, rippleTick, precomputed, clock }: { data: BobData; go: (v: View) => void; run: (text: string) => void; inboxSignals?: InboxSignal[] | null; calendarEvents?: CalendarEvent[] | null; rippleTick?: boolean; precomputed?: ReturnType<typeof buildBriefing>; clock?: string }) {
+  void calendarEvents; void clock;
+  const b = useMemo(() => precomputed ?? buildBriefing(data), [precomputed, data]);
+
+  const [bootPhase, setBootPhase] = useState(0);
+  const [liveClock, setLiveClock] = useState("");
+  const [aiBrief, setAiBrief] = useState<string | null>(null);
+
+  useEffect(() => {
+    const timers = [
+      setTimeout(()=>setBootPhase(1),300),
+      setTimeout(()=>setBootPhase(2),600),
+      setTimeout(()=>setBootPhase(3),1000),
+      setTimeout(()=>setBootPhase(4),1500),
+      setTimeout(()=>setBootPhase(5),2000),
+    ];
+    return () => timers.forEach(clearTimeout);
+  }, []);
+
+  useEffect(() => {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const AC: typeof AudioContext = (window as any).AudioContext || (window as any).webkitAudioContext;
+      if (!AC) return;
+      const ac=new AC(), osc=ac.createOscillator(), gain=ac.createGain();
+      osc.type="sine";
+      osc.frequency.setValueAtTime(55,ac.currentTime);
+      osc.frequency.linearRampToValueAtTime(35,ac.currentTime+1);
+      gain.gain.setValueAtTime(0,ac.currentTime);
+      gain.gain.linearRampToValueAtTime(0.05,ac.currentTime+0.4);
+      gain.gain.linearRampToValueAtTime(0,ac.currentTime+2);
+      osc.connect(gain); gain.connect(ac.destination);
+      osc.start(); osc.stop(ac.currentTime+2);
+      return () => { try { ac.close(); } catch { /**/ } };
+    } catch { /**/ }
+  }, []);
+
+  useEffect(() => {
+    const tick=()=>{
+      const now=new Date();
+      setLiveClock(
+        now.toLocaleDateString("en-US",{weekday:"long",month:"long",day:"numeric",year:"numeric"})+
+        " — "+
+        now.toLocaleTimeString("en-US",{hour:"2-digit",minute:"2-digit",second:"2-digit"})
+      );
+    };
+    tick(); const id=setInterval(tick,1000);
+    return ()=>clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    apiFetch("/api/chat", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({message:"One sentence, max 20 words: the single most important thing about Lenny’s business right now. No greeting.",history:[]}),
+    }).then((r)=>setAiBrief(r.text??null)).catch(()=>null);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const openAR = data.invoices.reduce((s,i)=>s+bal(i),0);
+  const activeJobs = data.jobs.filter((j)=>j.status!=="done"&&j.status!=="cancelled").length;
+  const openLeads = data.leads.filter((l)=>!["won","lost"].includes(l.status)).length;
+  const followupsDue = data.followups.filter((f)=>f.status!=="done").length;
+  const urgentCount = b.overdue.length+b.blockers.length+b.fupsDue.length;
+  const urgentMode = urgentCount>0;
+  const pipelineVal = data.leads.filter((l)=>!["won","lost"].includes(l.status)).reduce((s,l)=>s+(Number(l.estimatedValue)||0),0);
+  const hour = new Date().getHours();
+  const greet = hour<12?"Good morning":hour<18?"Good afternoon":"Good evening";
+  const quickPrompts = ["What needs attention today?","Who owes me money?","What jobs are active?","Draft a follow-up for my top open AR"];
+
+  const reticleVis = bootPhase>=1;
+  const contentVis = bootPhase>=3;
+
+  return (
+    <div className="briefing-cmd">
+      <BobBackground />
+
+      {/* Boot black overlay */}
+      <div className="brief-boot-overlay" style={{opacity:bootPhase<1?1:0,pointerEvents:bootPhase<1?"all":"none"}}/>
+
+      {/* Corner reticles */}
+      <div className="brief-reticle brief-reticle-tl" style={{opacity:reticleVis?1:0,transition:"opacity 0.3s ease"}}/>
+      <div className="brief-reticle brief-reticle-tr" style={{opacity:reticleVis?1:0,transition:"opacity 0.3s ease 0.05s"}}/>
+      <div className="brief-reticle brief-reticle-bl" style={{opacity:reticleVis?1:0,transition:"opacity 0.3s ease 0.1s"}}/>
+      <div className="brief-reticle brief-reticle-br" style={{opacity:reticleVis?1:0,transition:"opacity 0.3s ease 0.15s"}}/>
+
+      {bootPhase>=2&&<div className="brief-scan-line"/>}
+      {bootPhase>=2&&<LeftVisualizer/>}
+      {bootPhase>=2&&<RightDataStream/>}
+
+      {/* Bottom ticker */}
+      <div className="brief-ticker-bar mono" style={{opacity:bootPhase>=5?1:0,transition:"opacity 0.4s ease"}}>
+        <div className="brief-ticker-inner">
+          BOB // BUSINESS OPERATING BRAIN // ONLINE // LENNY REYNOSO // LENNYS DRYWALL SERVICE LLC // RENT A TRADE PLATFORM // ALL SYSTEMS NOMINAL // INTELLIGENCE ACTIVE // CUSTOMERS: {data.customers.length} // JOBS: {activeJobs} ACTIVE // AR: {fmt$(openAR)} // LEADS: {openLeads} OPEN //&nbsp;&nbsp;&nbsp;&nbsp;BOB // BUSINESS OPERATING BRAIN // ONLINE // LENNY REYNOSO // LENNYS DRYWALL SERVICE LLC // RENT A TRADE PLATFORM // ALL SYSTEMS NOMINAL // INTELLIGENCE ACTIVE // CUSTOMERS: {data.customers.length} // JOBS: {activeJobs} ACTIVE // AR: {fmt$(openAR)} // LEADS: {openLeads} OPEN //
+        </div>
+      </div>
+
+      {/* Header */}
+      <div className="brief-hdr" style={{opacity:contentVis?1:0,transform:contentVis?"translateY(0)":"translateY(-16px)",transition:"opacity 0.6s ease,transform 0.6s ease"}}>
+        <h1 className="brief-greet display">{greet}, Lenny.</h1>
+        <div className="brief-datetime mono">{liveClock}</div>
+        {aiBrief&&<div className="brief-ai-line mono">▸ {aiBrief}</div>}
+        <hr className="brief-rule"/>
+      </div>
+
+      {/* Main stage */}
+      <div className="brief-stage">
+        <div className="brief-orb-center"
+          style={{opacity:contentVis?1:0,transform:contentVis?"scale(1)":"scale(0.2)",transition:"opacity 0.5s ease 0.1s,transform 0.5s cubic-bezier(0.34,1.56,0.64,1) 0.1s"}}>
+          <div className="gyro-ring gyro-r1"/>
+          <div className="gyro-ring gyro-r2"/>
+          <div className="gyro-ring gyro-r3"/>
+          <div className="gyro-ring gyro-r4"/>
+          <div className={`orb-amber-glow${urgentMode?" urgent":""}`}/>
+          <div className={`orb-breathe-wrap${urgentMode?" urgent":""}`}>
+            <div className="sphere-canvas-wrap"><NeuralSphere data={data} ripple={rippleTick}/></div>
+            <OrbParticles urgentMode={urgentMode}/>
+          </div>
+          <div className={`orb-navy-ring${urgentMode?" urgent":""}`}/>
+          <div className={`orb-status-badge mono${urgentMode?" urgent":""}`}>
+            {urgentCount>0?`! ${urgentCount} ITEMS NEED ATTENTION`:"ALL SYSTEMS NOMINAL"}
+          </div>
+        </div>
+
+        <HudPanel corner="tl" label="ACTIVE JOBS" value={activeJobs} icon={<Hammer size={15}/>} onClick={()=>go("jobs")} bootPhase={bootPhase} warning={b.blockers.length>0?`${b.blockers.length} BLOCKED`:undefined} sparkIndex={0}/>
+        <HudPanel corner="tr" label="OPEN AR" value={Math.round(openAR)} isMoney icon={<FileText size={15}/>} onClick={()=>go("invoices")} bootPhase={bootPhase} warning={b.overdue.length>0?`${b.overdue.length} OVERDUE`:undefined} sparkIndex={1}/>
+        <HudPanel corner="bl" label="OPEN LEADS" value={openLeads} icon={<Target size={15}/>} onClick={()=>go("leads")} bootPhase={bootPhase} warning={`${fmt$(pipelineVal)} PIPELINE`} sparkIndex={2}/>
+        <HudPanel corner="br" label="FOLLOWUPS DUE" value={followupsDue} icon={<BellRing size={15}/>} onClick={()=>go("followups")} bootPhase={bootPhase} warning={b.fupsDue.length>0?`${b.fupsDue.length} HIGH PRIORITY`:undefined} sparkIndex={3}/>
+      </div>
+
+      <div className="brief-chips" style={{opacity:contentVis?1:0,transition:"opacity 0.5s ease 0.3s"}}>
+        {quickPrompts.map((p)=><button key={p} className="chip" onClick={()=>run(p)}>{p}</button>)}
+      </div>
+
+      {inboxSignals&&inboxSignals.length>0&&(
+        <div className="bsec bsec-cyan" style={{cursor:"pointer",margin:"0 0 80px"}} onClick={()=>go("inbox")}>
+          <div className="bsec-head"><Mail size={14}/><span>Inbox signals — {inboxSignals.length} detected</span><ChevronRight size={14} className="bsec-go"/></div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── admin panel ─────────────────────────────────────────────────────────────
+
+const AGENTS = [
+  { name: "Command Router", role: "Fast-path + AI fallback", model: "claude-sonnet-4-6", desc: "Handles every command bar query. 20+ keyword fast-paths run instantly; anything ambiguous falls to Claude with your full business snapshot." },
+  { name: "Gmail Classifier", role: "Inbox intelligence", model: "claude-sonnet-4-6", desc: "Classifies inbox threads as leads, cash signals, or customer threads. Drafts reply text for the outbox. Never touches Gmail — read-only." },
+  { name: "Morning Report", role: "Daily CEO brief", model: "claude-sonnet-4-6", desc: "Reads every record in the business graph and writes a concise daily report: AR status, jobs, pipeline gaps, and top priorities." },
+  { name: "Strategy Chat", role: "Business advisor", model: "claude-sonnet-4-6", desc: "Open-ended AI advisor grounded only in BOB data. Ask about ROI, delegation, pipeline risk, or anything strategic." },
+];
+
+function AdminPanel() {
+  const [cfg, setCfg] = useState<Record<string, string>>({});
+  const [saved, setSaved] = useState<string | null>(null);
+  const [open, setOpen] = useState<Record<string, boolean>>({ profile: true, ai: false, agents: false, features: false, commands: false });
+
+  useEffect(() => {
+    apiFetch("/api/config").then((d) => setCfg(d)).catch(() => {});
+  }, []);
+
+  const save = async (key: string, value: string) => {
+    setCfg((c) => ({ ...c, [key]: value }));
+    try {
+      await apiFetch("/api/config", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key, value }) });
+      setSaved(key);
+      setTimeout(() => setSaved(null), 2200);
+    } catch { /* non-fatal */ }
+  };
+
+  const toggle = (sec: string) => setOpen((o) => ({ ...o, [sec]: !o[sec] }));
+
+  const Field = ({ k, label, desc, placeholder, textarea }: { k: string; label: string; desc?: string; placeholder?: string; textarea?: boolean }) => {
+    const [local, setLocal] = useState(cfg[k] || "");
+    useEffect(() => { setLocal(cfg[k] || ""); }, [k]);
+    return (
+      <div className="admin-row">
+        <div className="admin-row-info">
+          <span className="admin-row-label">{label}</span>
+          {desc && <span className="admin-row-desc">{desc}</span>}
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          {textarea ? (
+            <textarea className="admin-textarea" style={{ maxWidth: 340 }} value={local} placeholder={placeholder} onChange={(e) => setLocal(e.target.value)} onBlur={() => save(k, local)} />
+          ) : (
+            <input className="admin-input" value={local} placeholder={placeholder} onChange={(e) => setLocal(e.target.value)} onBlur={() => save(k, local)} />
+          )}
+          {saved === k && <span className="admin-save-indicator"><Check size={12} /> Saved</span>}
+        </div>
+      </div>
+    );
+  };
+
+  const SelectField = ({ k, label, desc, opts }: { k: string; label: string; desc?: string; opts: string[] }) => {
+    const cur = cfg[k] || opts[0];
+    return (
+      <div className="admin-row">
+        <div className="admin-row-info">
+          <span className="admin-row-label">{label}</span>
+          {desc && <span className="admin-row-desc">{desc}</span>}
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <select className="admin-select" value={cur} onChange={(e) => save(k, e.target.value)}>
+            {opts.map((o) => <option key={o} value={o}>{o}</option>)}
+          </select>
+          {saved === k && <span className="admin-save-indicator"><Check size={12} /> Saved</span>}
+        </div>
+      </div>
+    );
+  };
+
+  const Toggle = ({ k, label, desc }: { k: string; label: string; desc?: string }) => {
+    const on = cfg[k] !== "false";
+    return (
+      <div className="admin-row">
+        <div className="admin-row-info">
+          <span className="admin-row-label">{label}</span>
+          {desc && <span className="admin-row-desc">{desc}</span>}
+        </div>
+        <label className="feature-toggle">
+          <input type="checkbox" checked={on} onChange={(e) => save(k, String(e.target.checked))} />
+          <span className="feature-toggle-track" />
+        </label>
+      </div>
+    );
+  };
 
   return (
     <div>
-      <div className="hud mono">
-        <span className="hud-tag">◤ BOB OS</span>
-        <span>{todayStr()}</span>
-        <span>AR {fmt$(data.invoices.reduce((s, i) => s + bal(i), 0))}</span>
-        <span>PIPE {fmt$(data.leads.filter((l) => !["won", "lost"].includes(l.status)).reduce((s, l) => s + (Number(l.estimatedValue) || 0), 0))}</span>
-        <span>JOBS {b.active.length}</span>
-        <span className="hud-cursor">▮</span>
+      <div className="view-head">
+        <h2 className="display">Admin &amp; Configuration</h2>
       </div>
-      <h1 className="display brief-greet">{greet}, Lenny. Here&apos;s what needs attention.</h1>
-      <div className="chips">
-        {["Who owes me money", "What is blocked", "Which leads are worth the most", "Customers with overdue invoices"].map((c) => (
-          <button key={c} className="chip" onClick={() => run(c)}>{c}</button>
-        ))}
-      </div>
-      {inboxSignals && inboxSignals.length > 0 && (
-        <div className="bsec bsec-cyan" style={{ marginBottom: 14, cursor: "pointer" }} onClick={() => go("inbox")}>
-          <div className="bsec-head"><Mail size={14} /><span>Inbox signals</span><ChevronRight size={14} className="bsec-go" /></div>
-          {(() => {
-            const leads = inboxSignals.filter((s) => s.category === "lead").length;
-            const cash = inboxSignals.filter((s) => s.category === "cash_signal").length;
-            const threads = inboxSignals.filter((s) => s.category === "customer_thread").length;
-            return (
-              <>
-                {leads > 0 && <div className="bline"><span>New leads in inbox</span><span className="mono">{leads}</span></div>}
-                {cash > 0 && <div className="bline"><span>Cash signals</span><span className="mono">{cash}</span></div>}
-                {threads > 0 && <div className="bline"><span>Customer threads</span><span className="mono">{threads}</span></div>}
-                <div className="bline"><span>Top signal</span><span className="mono" style={{ maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{inboxSignals[0].subject.slice(0, 36)}</span></div>
-              </>
-            );
-          })()}
-        </div>
-      )}
-      {calendarEvents && calendarEvents.length > 0 && (
-        <div className="bsec bsec-dim" style={{ marginBottom: 14 }}>
-          <div className="bsec-head"><Calendar size={14} /><span>Upcoming — next {calendarEvents.length} event{calendarEvents.length !== 1 ? "s" : ""}</span></div>
-          {calendarEvents.slice(0, 5).map((ev) => {
-            const dt = ev.allDay
-              ? ev.start
-              : new Date(ev.start).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-            return (
-              <div key={ev.id} className="bline">
-                <span>{ev.summary.slice(0, 44)}</span>
-                <span className="mono" style={{ fontSize: "0.72rem", opacity: 0.7 }}>{String(dt)}</span>
-              </div>
-            );
-          })}
-        </div>
-      )}
-      <MorningReport data={data} />
-      <Ticker data={data} />
-      <div className="bsec sphere-panel">
-        <div className="bsec-head"><Compass size={14} /><span>Neural Operations Sphere — South Florida grid</span></div>
-        <div className="sphere-wrap">
-          <div className="sphere-canvas-wrap">
-            <NeuralSphere data={data} ripple={rippleTick} />
+      <div className="honesty">Changes save immediately to the database. BOB reads them on the next request — no deploy needed.</div>
+      <div className="admin-wrap">
+
+        {/* Business Profile */}
+        <div className="admin-section">
+          <div className="admin-section-head" onClick={() => toggle("profile")}>
+            <Building2 size={15} className="admin-section-icon" />
+            <span className="admin-section-title">Business Profile</span>
+            <span className="admin-section-sub">Company name, owner, contact info</span>
+            <ChevronRight size={14} style={{ transform: open.profile ? "rotate(90deg)" : "none", transition: "transform .2s", color: "var(--dim)" }} />
           </div>
-          <div className="globe-stats mono">
-            <div className="gs-line"><span>NODES</span><span><Count v={data.customers.length} /></span></div>
-            <div className="gs-line"><span>OPEN OPS</span><span><Count v={data.jobs.filter((j) => j.status !== "done").length} /></span></div>
-            <div className="gs-line"><span>OPEN AR</span><span><Count money v={data.invoices.reduce((s, i) => s + bal(i), 0)} /></span></div>
-            <div className="gs-line"><span>PIPELINE</span><span><Count money v={data.leads.filter((l) => !["won", "lost"].includes(l.status)).reduce((s, l) => s + (Number(l.estimatedValue) || 0), 0)} /></span></div>
-            <div className="gs-div" />
-            <div className="gs-sub">TOP AR SIGNALS — TARGET LOCKED</div>
-            {(() => {
-              const topAR = data.customers.map((c) => ({ c, owed: data.invoices.filter((i) => i.customerId === c.id).reduce((s, i) => s + bal(i), 0) })).filter((x) => x.owed > 0).sort((a, b) => b.owed - a.owed).slice(0, 3);
-              return topAR.length === 0 ? <div className="gs-line"><span>ALL CLEAR</span><span>✓</span></div> : topAR.map((x) => (<div key={x.c.id} className="gs-line gold"><span>{x.c.name.slice(0, 18).toUpperCase()}</span><span>{fmt$(x.owed)}</span></div>));
-            })()}
-          </div>
-        </div>
-      </div>
-      <div className="focus-card">
-        <div className="focus-label">Recommended focus</div>
-        {b.focus.map((f, i) => <div key={i} className="focus-line"><span className="focus-num mono">{i + 1}</span>{f}</div>)}
-      </div>
-      {insights.length > 0 && (
-        <div className="bsec bsec-cyan" style={{ marginBottom: 20 }}>
-          <div className="bsec-head"><Sparkles size={14} /><span>Operator insights — gaps BOB sees across the graph</span></div>
-          {insights.map((t, i) => <div key={i} className="bline"><span>{t}</span></div>)}
-        </div>
-      )}
-      <div className="bgrid">
-        <div className="bsec core-panel">
-          <div className="bsec-head"><Compass size={14} /><span>System core</span></div>
-          <div className="core-row">
-            <div className="core-gauge-wrap"><Gauge value={readiness(data).score} label="READINESS" /></div>
-            <div className="core-stats">
-              <div className="bline"><span>Open AR</span><span className="mono"><Count money v={data.invoices.reduce((s, i) => s + bal(i), 0)} /></span></div>
-              <div className="bline"><span>Pipeline</span><span className="mono"><Count money v={data.leads.filter((l) => !["won", "lost"].includes(l.status)).reduce((s, l) => s + (Number(l.estimatedValue) || 0), 0)} /></span></div>
-              <div className="bline"><span>Active jobs</span><span className="mono"><Count v={b.active.length} /></span></div>
-              <div className="bline"><span>Data flags</span><span className="mono"><Count v={healthFlagCount} /></span></div>
+          {open.profile && (
+            <div className="admin-body">
+              <Field k="biz.name" label="Company name" placeholder="Lenny's Drywall Service LLC" />
+              <Field k="biz.owner" label="Owner name" placeholder="Lenier Reynoso" />
+              <Field k="biz.phone" label="Business phone" placeholder="(954) 305-0000" />
+              <Field k="biz.email" label="Business email" placeholder="reynosolenier@icloud.com" />
+              <Field k="biz.location" label="Service area" placeholder="South Florida" />
+              <Field k="biz.tagline" label="Company tagline" placeholder="Lenny's Drywall Service LLC — Quality you can trust" />
             </div>
-          </div>
+          )}
         </div>
-        <Section icon={<FileText size={14} />} title="Cash" tone={b.overdueTotal ? "red" : "green"} onClick={() => go("invoices")}>
-          <Line l="Overdue" r={`${fmt$(b.overdueTotal)} · ${b.overdue.length} inv`} />
-          <Line l="Expected (7 days)" r={fmt$(b.dueSoonTotal)} />
-          {b.overdue.slice(0, 2).map((i) => <Line key={i.id} l={cName(data, i.customerId)} r={fmt$(bal(i)) + " overdue"} />)}
-        </Section>
-        <Section icon={<Hammer size={14} />} title="Jobs" tone={b.blockers.length ? "red" : "cyan"} onClick={() => go("jobs")}>
-          <Line l="Active" r={b.active.length} />
-          <Line l="At risk / blocked" r={b.atRisk.length} />
-          {b.blockers.slice(0, 2).map((j) => <Line key={j.id} l={j.title.slice(0, 28)} r="blocked" />)}
-        </Section>
-        <Section icon={<Target size={14} />} title="Leads & follow-ups" tone={b.fupsDue.length ? "gold" : "dim"} onClick={() => go("leads")}>
-          <Line l="New leads" r={b.newLeads.length} />
-          <Line l="Follow-ups due" r={b.fupsDue.length + b.leadFups.length} />
-          <Line l="Pipeline value" r={fmt$(data.leads.filter((l) => !["won", "lost"].includes(l.status)).reduce((s, l) => s + (Number(l.estimatedValue) || 0), 0))} />
-        </Section>
-        <Section icon={<Building2 size={14} />} title="Rent A Trade" tone={b.ratNeeds.length ? "gold" : "dim"} onClick={() => go("specialists")}>
-          <Line l="Specialists tracked" r={data.specialists.length} />
-          <Line l="Need action" r={b.ratNeeds.length} />
-          {b.ratNeeds.slice(0, 2).map((s) => <Line key={s.id} l={s.name} r={s.onboarding} />)}
-        </Section>
-        <Section icon={<Send size={14} />} title="Drafts awaiting approval" tone={b.drafts.length ? "gold" : "dim"} onClick={() => go("approvals")}>
-          <Line l="Pending" r={b.drafts.length} />
-          {b.drafts.slice(0, 2).map((a) => <Line key={a.id} l={a.recipient.split(" (")[0]} r={a.type} />)}
-        </Section>
-        <Section icon={<AlertTriangle size={14} />} title="Blockers" tone={b.blockers.length ? "red" : "green"} onClick={() => go("jobs")}>
-          {b.blockers.length === 0 ? <Line l="None" r="✓" /> : b.blockers.slice(0, 3).map((j) => <Line key={j.id} l={j.blockers?.slice(0, 30) || ""} r={j.title.slice(0, 16)} />)}
-        </Section>
-      </div>
-      {(Object.values(aging).some((v) => v > 0) || Object.keys(pipe).length > 0) && (
-        <div className="bgrid" style={{ marginTop: 12 }}>
-          <div className="bsec">
-            <div className="bsec-head"><FileText size={14} /><span>Receivables aging</span></div>
-            {Object.entries(aging).map(([k, v], i) => (<div key={k} className="bar-row"><span className="bar-label">{k}</span><div className="bar-track"><div className={`bar-fill bar-${tones[i]}`} style={{ width: (v / maxA * 100) + "%" }} /></div><span className="mono bar-val">{fmt$(v)}</span></div>))}
+
+        {/* AI Behavior */}
+        <div className="admin-section">
+          <div className="admin-section-head" onClick={() => toggle("ai")}>
+            <Brain size={15} className="admin-section-icon" />
+            <span className="admin-section-title">AI Behavior</span>
+            <span className="admin-section-sub">Tone, response style, custom instructions</span>
+            <ChevronRight size={14} style={{ transform: open.ai ? "rotate(90deg)" : "none", transition: "transform .2s", color: "var(--dim)" }} />
           </div>
-          <div className="bsec">
-            <div className="bsec-head"><Target size={14} /><span>Pipeline value by stage</span></div>
-            {Object.keys(pipe).length === 0 ? <div className="row-sub">No open leads in the pipeline.</div> : Object.entries(pipe).map(([k, v]) => (<div key={k} className="bar-row"><span className="bar-label">{k}</span><div className="bar-track"><div className="bar-fill bar-cyan" style={{ width: (v / maxP * 100) + "%" }} /></div><span className="mono bar-val">{fmt$(v)}</span></div>))}
-          </div>
+          {open.ai && (
+            <div className="admin-body">
+              <SelectField k="ai.tone" label="Response tone" desc="How BOB talks to you in command responses" opts={["sharp", "conversational", "formal"]} />
+              <SelectField k="ai.model" label="AI model" desc="Model used for command routing and drafts" opts={["claude-sonnet-4-6", "claude-haiku-4-5-20251001", "claude-opus-4-8"]} />
+              <Field k="ai.maxItems" label="Max list items" desc="Maximum items BOB returns in a ranked list" placeholder="8" />
+              <Field k="ai.systemNote" label="Custom instructions" desc="Extra instructions appended to every AI prompt (e.g. 'Always mention the invoice number')" placeholder="Additional context for BOB…" textarea />
+            </div>
+          )}
         </div>
-      )}
-      <div className="dos-block" style={{ marginTop: 20 }}>
-        <div className="ob-label">Business history — recent</div>
-        <div className="tl">{buildTimeline(data).slice(0, 10).map((e, i) => <div key={i} className="tl-item"><span className="mono tl-date">{dateStr(e.date)}</span><span>{e.label}{e.who ? " · " + e.who : ""}</span></div>)}</div>
+
+        {/* Active Agents */}
+        <div className="admin-section">
+          <div className="admin-section-head" onClick={() => toggle("agents")}>
+            <Zap size={15} className="admin-section-icon" />
+            <span className="admin-section-title">Active Agents</span>
+            <span className="admin-section-sub">4 AI agents powering BOB — all live</span>
+            <ChevronRight size={14} style={{ transform: open.agents ? "rotate(90deg)" : "none", transition: "transform .2s", color: "var(--dim)" }} />
+          </div>
+          {open.agents && (
+            <div className="admin-body">
+              <div className="agent-grid">
+                {AGENTS.map((a) => (
+                  <div key={a.name} className="agent-card">
+                    <div className="agent-name">{a.name}</div>
+                    <div className="agent-role">{a.role}</div>
+                    <div className="agent-desc">{a.desc}</div>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <span className="agent-status"><span className="sys-dot" style={{ width: 5, height: 5 }} /> LIVE</span>
+                      <span className="agent-model-tag">{a.model}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="honesty" style={{ marginTop: 12, marginBottom: 0 }}>
+                To change an agent&apos;s system prompt or routing rules, use the AI Behavior section above or the Custom Commands section below. Model changes take effect on the next command.
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Custom Commands */}
+        <div className="admin-section">
+          <div className="admin-section-head" onClick={() => toggle("commands")}>
+            <TerminalSquare size={15} className="admin-section-icon" />
+            <span className="admin-section-title">Custom Command Rules</span>
+            <span className="admin-section-sub">Keyword shortcuts that run before AI</span>
+            <ChevronRight size={14} style={{ transform: open.commands ? "rotate(90deg)" : "none", transition: "transform .2s", color: "var(--dim)" }} />
+          </div>
+          {open.commands && (
+            <div className="admin-body">
+              <div className="row-sub" style={{ marginBottom: 10 }}>
+                Add keyword shortcuts below. BOB checks these before sending to AI — great for business-specific phrases like &ldquo;call schedule&rdquo; or &ldquo;open AR&rdquo;.
+                Enter as <code className="mono" style={{ fontSize: 11, padding: "1px 5px", background: "rgba(62,197,240,0.08)", borderRadius: 4 }}>keyword → response text</code>, one per line.
+              </div>
+              <Field k="commands.rules" label="Custom rules" desc='One rule per line, format: "keyword phrase → Response text to return"' placeholder={"call schedule → show active jobs with upcoming dates\nopen invoices → show invoices"} textarea />
+              <div className="row-sub" style={{ marginTop: 8 }}>
+                <b style={{ color: "var(--gold)" }}>Built-in fast commands:</b> today, revenue, overdue, high priority, blocked jobs, who to call, pipeline, this week, unread messages — these always work regardless of custom rules.
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Feature Flags */}
+        <div className="admin-section">
+          <div className="admin-section-head" onClick={() => toggle("features")}>
+            <Settings size={15} className="admin-section-icon" />
+            <span className="admin-section-title">Features &amp; Integrations</span>
+            <span className="admin-section-sub">Toggle features on or off</span>
+            <ChevronRight size={14} style={{ transform: open.features ? "rotate(90deg)" : "none", transition: "transform .2s", color: "var(--dim)" }} />
+          </div>
+          {open.features && (
+            <div className="admin-body">
+              <Toggle k="features.voiceReply" label="Voice replies" desc="BOB speaks command responses aloud" />
+              <Toggle k="features.kanban" label="Kanban board" desc="Show jobs as a visual board (toggle in Jobs view)" />
+              <Toggle k="features.ticker" label="Data ticker" desc="Scrolling ticker on the briefing screen" />
+              <Toggle k="features.bootScreen" label="Boot sequence" desc="Show the animated boot screen on load" />
+              <div className="admin-row" style={{ paddingTop: 12 }}>
+                <div className="admin-row-info">
+                  <span className="admin-row-label" style={{ color: "var(--dim)" }}>SMS webhook</span>
+                  <span className="admin-row-desc">Route: /api/sms/webhook?secret=TWILIO_WEBHOOK_SECRET — set in Twilio console</span>
+                </div>
+                <span className="pill pill-cyan">CONFIGURED</span>
+              </div>
+              <div className="admin-row">
+                <div className="admin-row-info">
+                  <span className="admin-row-label" style={{ color: "var(--dim)" }}>Gmail read</span>
+                  <span className="admin-row-desc">Scan inbox from the Inbox view — requires Google sign-in with Gmail permission</span>
+                </div>
+                <span className="pill pill-cyan">READ-ONLY</span>
+              </div>
+              <div className="admin-row">
+                <div className="admin-row-info">
+                  <span className="admin-row-label" style={{ color: "var(--dim)" }}>Auto-send (email/SMS)</span>
+                  <span className="admin-row-desc">ALLOW_AUTO_SEND is permanently false — all outbound requires approval via outbox</span>
+                </div>
+                <span className="pill pill-red">LOCKED OFF</span>
+              </div>
+            </div>
+          )}
+        </div>
+
       </div>
     </div>
   );
@@ -1336,6 +2517,8 @@ export default function BobApp() {
   const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[] | null>(null);
   const [isListening, setIsListening] = useState(false);
   const [voiceOn, setVoiceOn] = useState(() => typeof window !== "undefined" && localStorage.getItem("bobVoiceOn") === "true");
+  const [voiceURI, setVoiceURI] = useState(() => typeof window !== "undefined" ? (localStorage.getItem("bobVoiceURI") || "") : "");
+  const [showVoicePicker, setShowVoicePicker] = useState(false);
   const [rippleTick, setRippleTick] = useState(false);
   const [voiceSupported, setVoiceSupported] = useState(true);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -1343,6 +2526,10 @@ export default function BobApp() {
   const [payment, setPayment] = useState<{ invoiceNum: string; balance: number; onConfirm: (n: number) => void } | null>(null);
   const [showSuggest, setShowSuggest] = useState(false);
   const [sideOpen, setSideOpen] = useState(false);
+  const [clock, setClock] = useState(() => new Date().toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
+  const [showSearch, setShowSearch] = useState(false);
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const [jobsView, setJobsView] = useState<"list" | "board">("list");
   const histRef = useRef<string[]>([]);
   const histPos = useRef(-1);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -1356,10 +2543,20 @@ export default function BobApp() {
     setRippleTick((t) => !t);
   }, []);
 
-  // Persist voice preference
+  // Persist voice preferences
   useEffect(() => {
     if (typeof window !== "undefined") localStorage.setItem("bobVoiceOn", String(voiceOn));
   }, [voiceOn]);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") localStorage.setItem("bobVoiceURI", voiceURI);
+  }, [voiceURI]);
+
+  // Real-time clock — 1s tick
+  useEffect(() => {
+    const iv = setInterval(() => setClock(new Date().toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", second: "2-digit" })), 1000);
+    return () => clearInterval(iv);
+  }, []);
 
   // Memoized engine computations — prevents re-running expensive functions on every render
   const briefing = useMemo(() => buildBriefing(data ?? EMPTY), [data]);
@@ -1385,12 +2582,23 @@ export default function BobApp() {
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       const tag = (document.activeElement as HTMLElement)?.tagName;
-      if (e.key === "/" && tag !== "INPUT" && tag !== "TEXTAREA") { e.preventDefault(); inputRef.current?.focus(); }
-      if (e.key === "Escape") setModal(null);
+      const inInput = tag === "INPUT" || tag === "TEXTAREA";
+      // Cmd+K / Ctrl+K → global search
+      if ((e.metaKey || e.ctrlKey) && e.key === "k") { e.preventDefault(); setShowSearch(true); return; }
+      // ? → shortcuts help
+      if (e.key === "?" && !inInput) { e.preventDefault(); setShowShortcuts(true); return; }
+      // / → focus command bar
+      if (e.key === "/" && !inInput) { e.preventDefault(); inputRef.current?.focus(); return; }
+      // Escape cascade
+      if (e.key === "Escape") {
+        if (showSearch) { setShowSearch(false); return; }
+        if (showShortcuts) { setShowShortcuts(false); return; }
+        setModal(null);
+      }
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, []);
+  }, [showSearch, showShortcuts]);
 
   // ── Speech recognition setup ──
   useEffect(() => {
@@ -1455,8 +2663,13 @@ export default function BobApp() {
     const utt = new SpeechSynthesisUtterance(text.replace(/[$,]/g, (c) => c === "$" ? " dollars " : " ").slice(0, 400));
     utt.rate = 1.05;
     utt.pitch = 1;
+    if (voiceURI) {
+      const voices = window.speechSynthesis.getVoices();
+      const v = voices.find((x) => x.voiceURI === voiceURI);
+      if (v) utt.voice = v;
+    }
     window.speechSynthesis.speak(utt);
-  }, [voiceOn]);
+  }, [voiceOn, voiceURI]);
 
   const toggleListen = useCallback(() => {
     const rec = recognitionRef.current;
@@ -1500,6 +2713,13 @@ export default function BobApp() {
       },
     });
   };
+
+  const markMessagesRead = useCallback(async (ids: string[]) => {
+    try {
+      await apiFetch("/api/messages", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(ids.length ? { ids } : { markAll: true }) });
+      await refresh();
+    } catch { /* non-fatal */ }
+  }, [refresh]);
 
   const addToOutbox = useCallback(async (a: Partial<BobApproval>) => {
     try {
@@ -1557,7 +2777,12 @@ export default function BobApp() {
   if (!data) {
     return (
       <div className="bob-root" style={{ alignItems: "center", justifyContent: "center" }}>
-        <div className="loading mono">BOB · spinning up the engine…</div>
+        <div className="init-screen">
+          <div className="init-logo mono">B·O·B</div>
+          <div className="init-sub mono">BUSINESS OPERATING BRAIN</div>
+          <div className="init-bar"><div className="init-bar-fill" /></div>
+          <div className="init-status mono">CONNECTING TO DATABASE…</div>
+        </div>
       </div>
     );
   }
@@ -1566,11 +2791,14 @@ export default function BobApp() {
   const memHits = memQ ? data.memories.filter((m) => (m.title + m.content + m.category).toLowerCase().includes(memQ.toLowerCase())) : data.memories;
 
   const inboxBadge = inboxSignals ? inboxSignals.filter((s) => s.category === "lead" || s.category === "cash_signal").length || "" : "";
+  const msgUnread = data.messages.filter((m) => !m.isRead).length;
 
   const NAV: [View, string, React.ReactNode, string | number][] = [
     ["briefing", "Briefing", <LayoutDashboard key="b" size={16} />, b.overdue.length || b.blockers.length ? "!" : ""],
+    ["chat", "AI Brain", <Bot key="ch" size={16} />, ""],
     ["command", "Command", <TerminalSquare key="c" size={16} />, ""],
     ["inbox", "Inbox", <Mail key="ibx" size={16} />, inboxBadge],
+    ["messages", "Messages", <MessageSquare key="msgs" size={16} />, msgUnread || ""],
     ["customers", "Customers", <Users key="u" size={16} />, data.customers.length || ""],
     ["jobs", "Jobs", <Hammer key="j" size={16} />, b.atRisk.length || ""],
     ["invoices", "Invoices", <FileText key="inv" size={16} />, b.overdue.length || ""],
@@ -1581,6 +2809,7 @@ export default function BobApp() {
     ["memories", "Memory", <Brain key="mem" size={16} />, ""],
     ["approvals", "Outbox", <Send key="ap" size={16} />, b.drafts.length || ""],
     ["data", "Data Intake", <Database key="d" size={16} />, health.length || ""],
+    ["admin", "Admin", <Settings key="adm" size={16} />, ""],
   ];
 
   const listProps = (type: string) => ({
@@ -1677,6 +2906,7 @@ export default function BobApp() {
         <div className="datastream ds-r" aria-hidden="true" />
         <div className="cmdbar">
           <button className="menu-toggle" onClick={() => setSideOpen((o) => !o)} aria-label="Toggle navigation"><Menu size={16} /></button>
+          <button className="search-trigger" onClick={() => setShowSearch(true)} title="Global search (Cmd+K)"><Search size={14} /></button>
           <span className="cmd-prompt mono">BOB&gt;</span>
           <div className="cmdbar-wrap">
             <input
@@ -1716,20 +2946,45 @@ export default function BobApp() {
               >
                 {voiceOn ? <Volume2 size={14} /> : <VolumeX size={14} />}
               </button>
+              <button
+                className="voice-toggle"
+                onClick={() => setShowVoicePicker(true)}
+                title="Choose BOB's voice"
+                aria-label="Voice settings"
+              >
+                <Settings size={14} />
+              </button>
             </>
           ) : (
             <span className="voice-no-support">Voice: Chrome only</span>
           )}
           <button className="btn btn-gold btn-sm" onClick={() => { setShowSuggest(false); runCommand(cmd); }}>Run</button>
+          <button className="help-btn" onClick={() => setShowShortcuts(true)} title="Keyboard shortcuts (?)">?</button>
         </div>
         <div className="content">
-          {view === "briefing" && <Briefing data={data} go={go} run={runCommand} inboxSignals={inboxSignals} calendarEvents={calendarEvents} rippleTick={rippleTick} precomputed={briefing} />}
+          {view === "briefing" && <Briefing data={data} go={go} run={runCommand} inboxSignals={inboxSignals} calendarEvents={calendarEvents} rippleTick={rippleTick} precomputed={briefing} clock={clock} />}
+          {view === "chat" && <ChatView />}
           {view === "command" && <CommandView feed={feed} go={go} />}
           {view === "inbox" && <InboxView signals={inboxSignals} status={inboxStatus} scanned={inboxScanned} onScan={scanInbox} onDraft={addToOutbox} />}
+          {view === "messages" && <MessagesView messages={data.messages} data={data} onMarkRead={markMessagesRead} />}
           {view === "strategy" && <StrategyView data={data} />}
           {view === "customers" && <ListView {...listProps("customers")} onEdit={(r) => { setDossier(r.id as string); setView("dossier"); }} />}
           {view === "dossier" && dossier && <Dossier id={dossier} data={data} go={go} onEdit={(r) => setModal({ type: "customers", record: r as unknown as AnyRecord })} onDraft={draftFor} />}
-          {(["jobs", "invoices", "leads", "followups", "specialists"] as View[]).includes(view) && <ListView {...listProps(view)} />}
+          {view === "jobs" && (
+            <>
+              <div className="view-toggle-bar">
+                <button className={`view-toggle-btn${jobsView === "list" ? " active" : ""}`} onClick={() => setJobsView("list")}><List size={13} /> List</button>
+                <button className={`view-toggle-btn${jobsView === "board" ? " active" : ""}`} onClick={() => setJobsView("board")}><LayoutGrid size={13} /> Board</button>
+              </div>
+              {jobsView === "list" ? <ListView {...listProps("jobs")} /> : (
+                <div>
+                  <div className="view-head"><h2 className="display">Jobs — Board</h2><button className="btn btn-gold" onClick={() => setModal({ type: "jobs" })}><Plus size={14} /> Add</button></div>
+                  <JobsBoard data={data} onEdit={(r) => setModal({ type: "jobs", record: r })} onDelete={(r) => deleteRecord("jobs", r)} />
+                </div>
+              )}
+            </>
+          )}
+          {(["invoices", "leads", "followups", "specialists"] as View[]).includes(view) && <ListView {...listProps(view)} />}
           {view === "memories" && (
             <ListView {...listProps("memories")} extraHead={
               <div className="mem-search">
@@ -1740,6 +2995,7 @@ export default function BobApp() {
           )}
           {view === "approvals" && <Outbox data={data} refresh={refresh} onAdd={() => setModal({ type: "approvals" })} />}
           {view === "data" && <DataView data={data} refresh={refresh} go={go} onConfirm={(msg, fn) => setConfirm({ message: msg, onConfirm: fn })} onToast={toast} />}
+          {view === "admin" && <AdminPanel />}
         </div>
       </main>
 
@@ -1756,6 +3012,9 @@ export default function BobApp() {
       <Toasts toasts={toasts} dismiss={dismissToast} />
       {confirm && <ConfirmDialog message={confirm.message} onConfirm={confirm.onConfirm} onCancel={() => setConfirm(null)} />}
       {payment && <PaymentDialog invoiceNum={payment.invoiceNum} balance={payment.balance} onConfirm={payment.onConfirm} onCancel={() => setPayment(null)} />}
+      {showVoicePicker && <VoicePicker current={voiceURI} onSelect={setVoiceURI} onClose={() => setShowVoicePicker(false)} />}
+      {showSearch && data && <GlobalSearch data={data} onNavigate={go} onDossier={(id) => { setDossier(id); setView("dossier"); }} onClose={() => setShowSearch(false)} />}
+      {showShortcuts && <ShortcutHelp onClose={() => setShowShortcuts(false)} />}
     </div>
   );
 }

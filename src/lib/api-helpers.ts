@@ -26,5 +26,12 @@ export async function loadAllData() {
       prisma.approvalItem.findMany({ orderBy: { createdAt: "desc" } }),
       prisma.specialist.findMany({ orderBy: { createdAt: "desc" } }),
     ]);
-  return ser({ customers, jobs, invoices, leads, followups, memories, approvals, specialists });
+
+  // messages table may not exist until prisma db push is run — fail gracefully
+  let messages: unknown[] = [];
+  try {
+    messages = await prisma.message.findMany({ orderBy: { receivedAt: "desc" }, take: 200 });
+  } catch { /* table not yet migrated */ }
+
+  return ser({ customers, jobs, invoices, leads, followups, memories, approvals, specialists, messages });
 }

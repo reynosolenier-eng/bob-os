@@ -98,7 +98,6 @@ export async function POST() {
     signals = parsed.filter((s) => s.category !== "ignore");
   } catch (e) {
     console.error("Gmail scan classify error:", e);
-    // Return raw signals without AI classification if Claude fails
     signals = messages.slice(0, 25).map((m) => ({
       messageId: m.id,
       threadId: m.threadId,
@@ -123,12 +122,40 @@ export async function POST() {
     return { ...s, threadId: m?.threadId || "", from: m?.from || s.from || "", subject: m?.subject || s.subject || "", snippet: m?.snippet || s.snippet || "", date: m?.date || s.date || "" };
   });
 
-  // Log the scan to audit_log (read-only action)
+  // Persist signals to the messages table (upsert on externalId = messageId)
+  for (const s of signals) {
+    if (!s.messageId) continue;
+    const m = msgMap.get(s.messageId);
+    await prisma.message.upsert({
+      where: { externalId: s.messageId },
+      update: {
+        category: s.category,
+        summary: s.summary,
+        customerId: s.matchedCustomerId || null,
+      },
+      create: {
+        source: "email",
+        direction: "inbound",
+        from: s.from || "",
+        body: s.snippet || "",
+        subject: s.subject || null,
+        category: s.category,
+        summary: s.summary,
+        customerId: s.matchedCustomerId || null,
+        externalId: s.messageId,
+        threadId: s.threadId || null,
+        isRead: !(m?.isUnread ?? true),
+        receivedAt: s.date ? new Date(s.date) : new Date(),
+      },
+    });
+  }
+
+  // Log the scan to audit_log
   await prisma.auditLog.create({
     data: {
       actor: "lenny",
       action: "inbox_scan",
-      payload: JSON.stringify({ messages: messages.length, signals: signals.length, categories: signals.reduce((a: Record<string, number>, s) => { a[s.category] = (a[s.category] || 0) + 1; return a; }, {}) }),
+      payload: JSON.stringify({ messages: messages.length, signals: signals.length, persisted: signals.length, categories: signals.reduce((a: Record<string, number>, s) => { a[s.category] = (a[s.category] || 0) + 1; return a; }, {}) }),
     },
   });
 

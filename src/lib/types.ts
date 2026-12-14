@@ -119,6 +119,24 @@ export interface BobSpecialist {
   updatedAt: string;
 }
 
+export interface BobMessage {
+  id: string;
+  source: string; // "sms" | "email"
+  direction: string; // "inbound" | "outbound"
+  from: string;
+  to?: string | null;
+  body: string;
+  subject?: string | null;
+  category?: string | null;
+  summary?: string | null;
+  customerId?: string | null;
+  externalId?: string | null;
+  threadId?: string | null;
+  isRead: boolean;
+  receivedAt: string;
+  createdAt: string;
+}
+
 export interface BobData {
   customers: BobCustomer[];
   jobs: BobJob[];
@@ -128,6 +146,7 @@ export interface BobData {
   memories: BobMemory[];
   approvals: BobApproval[];
   specialists: BobSpecialist[];
+  messages: BobMessage[];
 }
 
 export interface InboxSignal {

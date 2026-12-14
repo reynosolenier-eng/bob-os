@@ -27,6 +27,7 @@ model Customer {
   invoices   Invoice[]
   followups  FollowUp[]
   events     Event[]
+  messages   Message[]
 
   @@index([name])
   @@index([externalId])
@@ -187,6 +188,42 @@ model AuditLog {
   createdAt DateTime @default(now()) @map("created_at")
 
   @@map("audit_log")
+}
+
+// All inbound messages — SMS via Twilio + email signals from Gmail.
+model Message {
+  id         String    @id @default(cuid())
+  source     String    // "sms" | "email"
+  direction  String    @default("inbound") // "inbound" | "outbound"
+  from       String
+  to         String?
+  body       String    @db.Text
+  subject    String?
+  category   String?   // "lead" | "cash_signal" | "customer_thread" | "sms"
+  summary    String?   @db.Text
+  customerId String?   @map("customer_id")
+  customer   Customer? @relation(fields: [customerId], references: [id])
+  externalId String?   @unique @map("external_id")
+  threadId   String?   @map("thread_id")
+  isRead     Boolean   @default(false) @map("is_read")
+  receivedAt DateTime  @default(now()) @map("received_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  @@index([source, receivedAt])
+  @@index([customerId])
+  @@index([isRead])
+  @@map("messages")
+}
+
+// Live key-value configuration store — edited via admin panel, read by AI router and features.
+model BobConfig {
+  key       String   @id
+  value     String   @db.Text
+  label     String?
+  group     String   @default("general")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("bob_config")
 }
 
 // Nightly automated backup snapshots (stored in DB, cron-triggered).
